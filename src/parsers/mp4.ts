@@ -56,6 +56,7 @@ export class MP4Demuxer implements Demuxer {
     const entryChildren=mp4Boxes(b,entry.data+78,entry.end);
     if(entryChildren.some(x=>x.type==='sinf'))fail('unsupported-encrypted-media');
     const av1=entryChildren.find(x=>x.type==='av1C'); if(!av1) fail('missing-av1-config');
+    if(av1.end-av1.data<4||b[av1.data]!==0x81)fail('invalid-av1-record');
     const codec=this.mime.match(/codecs\s*=\s*["']?(av01\.[\w.]+)/i)?.[1]; if(!codec||!width||!height) fail('invalid-av1-config');
     const mvex=one(children(root),'mvex'), trex=children(mvex).find(x=>x.type==='trex'&&u32(b,x.data+4)===this.track)??fail('missing-mp4-trex');
     this.defaults={duration:u32(b,trex.data+12),size:u32(b,trex.data+16),flags:u32(b,trex.data+20)};

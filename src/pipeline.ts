@@ -104,7 +104,10 @@ export class MediaPipeline {
       if(result.config){if(track.store){this.reset(true);this.emit('waiting','track-initialization-changed');}track.store=new SampleStore(result.config);}
       if(!track.store&&result.samples.length)fail('missing-init');
       const samples=result.samples.map(s=>({...s,start:s.start+track.offset,end:s.end+track.offset,dts:s.dts+track.offset})).filter(s=>s.end>track!.windowStart&&s.start<track!.windowEnd);
-      if(samples.some(s=>s.start<track!.windowStart-0.000002||s.end>track!.windowEnd+0.000002))fail('unsupported-partial-append-window');
+      if(samples.some(s=>{
+        const initialOpusPreRoll=track!.store?.config.codec==='opus'&&track!.windowStart===0&&s.start<0&&s.start>=-(track!.store?.config.codecDelay??0)-0.000002;
+        return (!initialOpusPreRoll&&s.start<track!.windowStart-0.000002)||s.end>track!.windowEnd+0.000002;
+      }))fail('unsupported-partial-append-window');
       if(this.bytes()+samples.reduce((n,s)=>n+s.data.byteLength,0)>this.options.maxEncodedBytes){this.reset(true);this.emit('gap','encoded-byte-limit');return;}
       track.store?.add(samples);
       for(const t of this.tracks.values())t.store?.prune(Math.max(0,(p?.time??0)-1));
