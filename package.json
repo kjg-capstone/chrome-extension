@@ -5,8 +5,15 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
-  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
@@ -17,6 +24,7 @@
   "devDependencies": {
     "@types/dom-webcodecs": "^0.1.17",
     "esbuild": "^0.25.0",
+    "playwright": "^1.65.0",
     "typescript": "^5.8.0"
   }
 }

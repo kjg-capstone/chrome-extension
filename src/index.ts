@@ -4,3 +4,5 @@ export { WebMDemuxer, vint, opusDuration } from './parsers/webm.js';
 export * from './capture.js';
 export * from './timeline.js';
 export * from './decode.js';
+export * from './pipeline.js';
+export * from './export.js';
