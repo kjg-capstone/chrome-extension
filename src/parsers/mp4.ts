@@ -53,7 +53,9 @@ export class MP4Demuxer implements Demuxer {
     const entries=mp4Boxes(b,stsd.data+8,stsd.end); if(entries.length!==1||entries[0].type!=='av01') fail('unsupported-mp4-codec');
     const entry=entries[0]; need(b,entry.data,78);
     const width=(b[entry.data+24]<<8)|b[entry.data+25], height=(b[entry.data+26]<<8)|b[entry.data+27];
-    const av1=mp4Boxes(b,entry.data+78,entry.end).find(x=>x.type==='av1C'); if(!av1) fail('missing-av1-config');
+    const entryChildren=mp4Boxes(b,entry.data+78,entry.end);
+    if(entryChildren.some(x=>x.type==='sinf'))fail('unsupported-encrypted-media');
+    const av1=entryChildren.find(x=>x.type==='av1C'); if(!av1) fail('missing-av1-config');
     const codec=this.mime.match(/codecs\s*=\s*["']?(av01\.[\w.]+)/i)?.[1]; if(!codec||!width||!height) fail('invalid-av1-config');
     const mvex=one(children(root),'mvex'), trex=children(mvex).find(x=>x.type==='trex'&&u32(b,x.data+4)===this.track)??fail('missing-mp4-trex');
     this.defaults={duration:u32(b,trex.data+12),size:u32(b,trex.data+16),flags:u32(b,trex.data+20)};
@@ -65,6 +67,7 @@ export class MP4Demuxer implements Demuxer {
     const root=mp4Boxes(b)[0], trafs=mp4Boxes(b,root.data,root.end).filter(x=>x.type==='traf');
     if(trafs.length!==1) fail('unsupported-mp4-multitrack');
     const xs=mp4Boxes(b,trafs[0].data,trafs[0].end), tfhd=xs.find(x=>x.type==='tfhd'), tfdt=xs.find(x=>x.type==='tfdt');
+    if(xs.some(x=>['senc','saiz','saio'].includes(x.type)))fail('unsupported-encrypted-media');
     if(!tfhd||!tfdt||u32(b,tfhd.data+4)!==this.track) fail('invalid-mp4-track');
     const flags=u32(b,tfhd.data)&0xffffff; let p=tfhd.data+8, base=moofOffset;
     if(flags&1){base=u64(b,p);p+=8;}

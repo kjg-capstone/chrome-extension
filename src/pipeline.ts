@@ -76,7 +76,8 @@ export class MediaPipeline {
   ingest(event:CaptureEvent):void {
     if(!this.running)return;
     try{
-      const p=this.playback();if(!p)return;
+      // document_start may precede attachment of <video>; retain init before a playback snapshot exists.
+      const p=this.playback();if(this.blocked)return;
       if(event.type==='unsupported'){
         this.reset(false);this.emit('unsupported',event.code);return;
       }
@@ -106,7 +107,7 @@ export class MediaPipeline {
       if(samples.some(s=>s.start<track!.windowStart-0.000002||s.end>track!.windowEnd+0.000002))fail('unsupported-partial-append-window');
       if(this.bytes()+samples.reduce((n,s)=>n+s.data.byteLength,0)>this.options.maxEncodedBytes){this.reset(true);this.emit('gap','encoded-byte-limit');return;}
       track.store?.add(samples);
-      for(const t of this.tracks.values())t.store?.prune(Math.max(0,p.time-1));
+      for(const t of this.tracks.values())t.store?.prune(Math.max(0,(p?.time??0)-1));
       void this.pump();
     }catch(error){
       this.reset(true);this.emit(error instanceof MediaPipelineError&&error.code.startsWith('unsupported')?'unsupported':'gap',error instanceof MediaPipelineError?error.code:'capture-processing-failed');

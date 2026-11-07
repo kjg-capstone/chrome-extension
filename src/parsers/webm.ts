@@ -50,7 +50,12 @@ export class WebMDemuxer implements Demuxer {
       else if(x.id===0xe7&&this.clusterEnd!==null){this.clusterTime=uint(payload);}
       else if(x.id===0xa3||x.id===0xa0){
         if(this.clusterEnd===null||this.clusterTime===null||!this.config)fail('missing-webm-cluster-time');
-        if(x.id===0xa0){const group=elements(payload);if(group.some(e=>e.id===0x75a2))fail('unsupported-webm-discard-padding');const block=group.find(e=>e.id===0xa1);if(!block)fail('invalid-webm-blockgroup');result.samples.push(this.packet(payload.subarray(block.data,block.end)));}
+        if(x.id===0xa0){
+          const group=elements(payload),block=group.find(e=>e.id===0xa1);if(!block)fail('invalid-webm-blockgroup');
+          const packet=this.packet(payload.subarray(block.data,block.end)),padding=group.find(e=>e.id===0x75a2);
+          if(padding){const bytes=payload.subarray(padding.data,padding.end);if(!bytes.length||(bytes[0]&0x80))fail('unsupported-webm-negative-padding');packet.end-=uint(bytes)/1e9;if(packet.end<=packet.start)fail('invalid-webm-discard-padding');}
+          result.samples.push(packet);
+        }
         else result.samples.push(this.packet(payload));
       } else if(!this.hasSegment&&x.id!==0x1a45dfa3) fail('missing-webm-segment');
     }
@@ -59,6 +64,7 @@ export class WebMDemuxer implements Demuxer {
   private init(b:Uint8Array):TrackConfig {
     const entries=elements(b).filter(x=>x.id===0xae);if(entries.length!==1)fail('unsupported-webm-multitrack');
     const entry=entries[0], tb=b.subarray(entry.data,entry.end), fields=elements(tb);
+    if(fields.some(x=>x.id===0x6d80))fail('unsupported-encrypted-media');
     const get=(id:number)=>{const x=fields.find(x=>x.id===id);return x?tb.subarray(x.data,x.end):undefined;};
     if(text(get(0x86)??new Uint8Array())!=='A_OPUS'||uint(get(0x83)??new Uint8Array())!==2)fail('unsupported-webm-codec');
     this.track=uint(get(0xd7)??new Uint8Array());

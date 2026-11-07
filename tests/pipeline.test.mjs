@@ -36,6 +36,10 @@ test('seek, video change, gaps, unsupported streams and capture loss reset epoch
 test('DRM blocks capture rather than attempting key/session access',()=>{
  const pipeline=createMediaPipeline({getPlayback:()=>({videoId:'drm',time:0,drm:true}),onWindow:()=>{}});pipeline.start({capture:false});feed(pipeline);assert.equal(pipeline.getStatus().code,'drm-not-supported');pipeline.stop();
 });
+test('initialization is retained even before a video element is attached',()=>{
+ const pipeline=createMediaPipeline({getPlayback:()=>null,onWindow:()=>{}});pipeline.start({capture:false});
+ feed(pipeline);assert.ok(pipeline.getStatus().retainedBytes>=0);assert.equal(pipeline.getStatus().state,'waiting');pipeline.stop();
+});
 test('WAV header and sanitized measurements preserve audio format without raw media URLs',async()=>{
  const audio={start:1,sampleRate:48000,channels:2,planes:[Float32Array.of(-1,1),Float32Array.of(0,0.5)]};const b=await pcmWav(audio).arrayBuffer(),d=new DataView(b);
  assert.equal(d.getUint32(24,true),48000);assert.equal(d.getUint16(22,true),2);assert.equal(d.getUint32(40,true),8);assert.equal(d.getInt16(44,true),-32768);

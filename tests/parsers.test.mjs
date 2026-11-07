@@ -28,3 +28,6 @@ test('WebM rejects lacing and incomplete state after capture loss',()=>{
  assert.throws(()=>vint(Uint8Array.of(0),0),/vint/);
  assert.equal(opusDuration(Uint8Array.of(0xf8,0)),0.02);
 });
+test('WebM positive discard padding trims valid coverage at the final packet',()=>{
+ const r=new WebMDemuxer().push(webmFixture(false,true));assert.equal(r.samples.length,2);assert.ok(Math.abs(r.samples[1].end-1.0325)<1e-9);
+});
