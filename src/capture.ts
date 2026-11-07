@@ -6,6 +6,7 @@ export interface CaptureMeta {
 }
 export type CaptureEvent =
   | ({type:'track'} & CaptureMeta)
+  | ({type:'remove-track'} & CaptureMeta)
   | ({type:'append';sequence:number;data:Uint8Array;timestampOffset:number;windowStart:number;windowEnd:number;mode:AppendMode} & CaptureMeta)
   | ({type:'gap';code:string} & CaptureMeta)
   | {type:'unsupported';code:string};
@@ -17,6 +18,7 @@ export interface CaptureHandle {
 const KEY=Symbol.for('kjg-capstone.media-pipeline.mse-capture');
 /** Install in MAIN realm at document_start, before any MediaSource is created. */
 export function captureMse(onEvent:(event:CaptureEvent)=>void,maxPendingBytes=8*1024*1024,realm:typeof globalThis=globalThis):CaptureHandle {
+  if(!Number.isFinite(maxPendingBytes)||maxPendingBytes<=0)throw new MediaPipelineError('invalid-capture-byte-limit');
   const g=realm as typeof globalThis & {[KEY]?:CaptureHandle};
   if(g[KEY])throw new MediaPipelineError('capture-already-installed');
   if(!realm.MediaSource||!realm.SourceBuffer)throw new MediaPipelineError('mse-unavailable');
@@ -66,6 +68,10 @@ export function captureMse(onEvent:(event:CaptureEvent)=>void,maxPendingBytes=8*
     const result=Reflect.apply(original,this,arguments);
     if(event){if(event.type==='append')pendingBytes+=event.data.byteLength;enqueue(event);}return result;
   });
+  patch(realm.MediaSource.prototype,'removeSourceBuffer',original=>function(this:MediaSource,buffer:SourceBuffer){
+    const result=Reflect.apply(original,this,arguments),meta=buffers.get(buffer);
+    if(active&&meta){enqueue({type:'remove-track',...meta});buffers.delete(buffer);}return result;
+  });
   patch(realm.SourceBuffer.prototype,'changeType',original=>function(this:SourceBuffer,mime:string){
     const result=Reflect.apply(original,this,arguments),meta=buffers.get(this);
     if(active&&meta){meta.mime=String(mime);gap(this,'stream-change');enqueue({type:'track',...meta});}return result;
@@ -76,7 +82,8 @@ export function captureMse(onEvent:(event:CaptureEvent)=>void,maxPendingBytes=8*
     const result=Reflect.apply(original,realm.URL,arguments) as string;
     if(active&&object instanceof realm.MediaSource){if(urls.size>=64)urls.delete(urls.keys().next().value!);urls.set(result,sid(object));}return result;
   });
-  patch(realm.URL,'revokeObjectURL',original=>function(url:string){const result=Reflect.apply(original,realm.URL,arguments);urls.delete(url);return result;});
+  // Revocation does not detach an already attached video. Keep the bounded ID mapping
+  // until eviction/stop so currentSrc still identifies the source after revocation.
   const handle:CaptureHandle={
     get pendingBytes(){return pendingBytes;},
     sourceIdFor(video){return urls.get(video.currentSrc||video.src);},

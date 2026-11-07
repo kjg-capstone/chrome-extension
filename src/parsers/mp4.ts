@@ -79,7 +79,7 @@ export class MP4Demuxer implements Demuxer {
     let dts=b[tfdt.data]===1?u64(b,tfdt.data+4):u32(b,tfdt.data+4), cursor=mdatOffset+payload;
     for(const trun of xs.filter(x=>x.type==='trun')) {
       const f=u32(b,trun.data)&0xffffff, version=b[trun.data], count=u32(b,trun.data+4); p=trun.data+8;
-      if(count>1_000_000) fail('mp4-sample-limit');
+      if(count>10_000||samples.length+count>10_000) fail('mp4-sample-limit');
       if(f&1){cursor=base+i32(b,p);p+=4;}
       let firstFlags:number|undefined; if(f&4){firstFlags=u32(b,p);p+=4;}
       for(let j=0;j<count;j++) {

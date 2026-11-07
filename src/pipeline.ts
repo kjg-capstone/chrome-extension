@@ -20,6 +20,7 @@ export class MediaPipeline {
   private blocked=false;
   private busy:Promise<void>|null=null;
   private abort?:AbortController;
+  private lifecycle=new AbortController();
   private lastStatus='';
   private sequence=0;
   private status:PipelineStatus={state:'stopped',code:'not-started',epoch:0,leadSeconds:0,retainedBytes:0};
@@ -54,16 +55,17 @@ export class MediaPipeline {
   }
   private bytes():number {return [...this.tracks.values()].reduce((n,t)=>n+(t.store?.bytes??0)+t.parser.pendingBytes,0)+(this.capture?.pendingBytes??0);}
   private reset(keepConfig:boolean):void {
-    this.epoch++;this.abort?.abort();this.cursor=-Infinity;
+    this.epoch++;this.abort?.abort();this.lifecycle.abort();this.lifecycle=new AbortController();this.cursor=-Infinity;
     if(keepConfig)for(const t of this.tracks.values()){t.parser.reset(true);t.store?.clear();}
     else {this.tracks.clear();this.sourceId=undefined;}
   }
   private playback():PlaybackSnapshot|null {
     const p=this.options.getPlayback();if(!p||!Number.isFinite(p.time)||!p.videoId)return null;
-    if(p.drm){this.blocked=true;this.reset(false);this.emit('unsupported','drm-not-supported');return null;}
-    if(this.blocked)return null;
-    if(this.identity&&p.videoId!==this.identity){this.reset(false);this.emit('waiting','video-changed-waiting-init');}
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(p.videoId))fail('invalid-opaque-video-id');
+    if(this.identity&&p.videoId!==this.identity){this.blocked=false;this.reset(false);this.emit('waiting','video-changed-waiting-init');}
     this.identity=p.videoId;
+    if(p.drm){if(!this.blocked){this.blocked=true;this.reset(false);}this.emit('unsupported','drm-not-supported');return null;}
+    if(this.blocked)return null;
     if(p.seeking&&!this.wasSeeking){this.reset(true);this.emit('waiting','seek-reset');}
     this.wasSeeking=!!p.seeking;
     const element=typeof document!=='undefined'?document.querySelector('video'):null;
@@ -84,6 +86,7 @@ export class MediaPipeline {
       if(this.sourceId&&event.sourceId!==this.sourceId)return;
       if(!this.sourceId)this.sourceId=event.sourceId;
       if(event.type==='gap') {this.reset(true);this.emit('gap',event.code);return;}
+      if(event.type==='remove-track'){this.reset(true);this.tracks.delete(event.bufferId);this.emit('waiting','sourcebuffer-removed');return;}
       let track=this.tracks.get(event.bufferId);
       if(event.type==='track'){
         if(track){this.reset(true);track=undefined;this.tracks.delete(event.bufferId);}
@@ -97,7 +100,7 @@ export class MediaPipeline {
       if(!track){this.emit('insufficient','missing-init-or-track');return;}
       if(event.mode!=='segments'){this.reset(true);this.emit('unsupported','sequence-mode-not-supported');return;}
       if(track.sequence&&event.sequence!==track.sequence+1){this.reset(true);this.emit('gap','capture-sequence-gap');}
-      if(event.timestampOffset!==track.offset||event.windowStart!==track.windowStart||event.windowEnd!==track.windowEnd){this.reset(true);this.emit('gap','mse-time-mapping-changed');}
+      if(track.sequence&&(event.timestampOffset!==track.offset||event.windowStart!==track.windowStart||event.windowEnd!==track.windowEnd)){this.reset(true);this.emit('gap','mse-time-mapping-changed');}
       track.sequence=event.sequence;track.offset=event.timestampOffset;track.windowStart=event.windowStart;track.windowEnd=event.windowEnd;
       if(!Number.isFinite(track.offset))fail('invalid-timestamp-offset');
       const result=track.parser.push(event.data);
@@ -145,7 +148,7 @@ export class MediaPipeline {
       if(leadSeconds<this.options.minLeadSeconds){this.emit('insufficient','window-became-too-late',leadSeconds);return;}
       const output:AnalysisWindow={...result,start:selected.plan.start,end:selected.plan.end,videoId:current.videoId,windowId:`${epoch}-${++this.sequence}`,epoch,playbackTime:current.time,leadSeconds,processingMs:performance.now()-started,codecs:{video:video[0].config.codec,audio:audio[0].config.codec}};
       this.emit('delivering','model-input-ready',leadSeconds);
-      await this.options.onWindow(output);
+      await this.options.onWindow(output,this.lifecycle.signal);
       if(this.running&&this.epoch===epoch)this.emit('waiting','window-delivered',leadSeconds);
     }catch(error){
       if(this.epoch!==epoch||!this.running)return;

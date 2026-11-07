@@ -70,7 +70,8 @@ export interface PlaybackSnapshot {
 }
 export interface PipelineOptions {
   getPlayback: () => PlaybackSnapshot | null;
-  onWindow: (window: AnalysisWindow) => void | Promise<void>;
+  /** Abort signal is invalidated on seek, navigation, loss or stop. */
+  onWindow: (window: AnalysisWindow, signal: AbortSignal) => void | Promise<void>;
   onStatus?: (status: PipelineStatus) => void;
   windowSeconds?: number;
   intervalSeconds?: number;

@@ -10,7 +10,7 @@ if(!window.mediaPipelineExample){
       if(!id)return null;return {videoId:id,time:video.currentTime,seeking:video.seeking,drm:video.mediaKeys!==null};
     },
     windowSeconds:1,intervalSeconds:1,minLeadSeconds:2,maxWidth:320,maxHeight:180,fps:8,
-    onStatus(status){statuses.push(status);if(statuses.length>40)statuses.shift();},
+    onStatus(status){if(last&&last.epoch!==status.epoch)last=undefined;statuses.push(status);if(statuses.length>40)statuses.shift();},
     onWindow(window){last=window;windows++;windowDispatch(window);}
   });
   function windowDispatch(w:AnalysisWindow):void {

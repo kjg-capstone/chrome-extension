@@ -22,6 +22,7 @@ export class SampleStore {
       if(!Number.isFinite(sample.start)||sample.end<=sample.start||!Number.isFinite(sample.dts))fail('invalid-sample-time');
       const duplicate=this.samples.find(x=>Math.abs(x.dts-sample.dts)<EPS);
       if(duplicate){if(Math.abs(duplicate.start-sample.start)>EPS||Math.abs(duplicate.end-sample.end)>EPS||duplicate.data.length!==sample.data.length||duplicate.data.some((b,i)=>b!==sample.data[i]))fail('overlapping-stream-replacement');continue;}
+      if(this.samples.length>=20_000)fail('retained-sample-count-limit');
       this.samples.push(sample);this.bytes+=sample.data.byteLength;
     }
     this.samples.sort((a,b)=>a.dts-b.dts);

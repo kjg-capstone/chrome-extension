@@ -31,3 +31,7 @@ test('WebM rejects lacing and incomplete state after capture loss',()=>{
 test('WebM positive discard padding trims valid coverage at the final packet',()=>{
  const r=new WebMDemuxer().push(webmFixture(false,true));assert.equal(r.samples.length,2);assert.ok(Math.abs(r.samples[1].end-1.0325)<1e-9);
 });
+test('MP4 capture loss discards a partial mdat and requires a fresh fragment boundary',()=>{
+ const {init,media}=mp4Fixture(),p=new MP4Demuxer('video/mp4; codecs="av01.0.08M.08"');p.push(init);p.push(media.slice(0,media.length-2));p.reset(true);
+ assert.equal(p.push(media.slice(-2)).samples.length,0);assert.throws(()=>p.push(media),/box-size|boundary/);p.reset(true);assert.equal(p.push(media).samples.length,2);
+});

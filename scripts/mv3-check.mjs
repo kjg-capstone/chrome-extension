@@ -2,7 +2,8 @@ import { chromium } from 'playwright';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
-const out=resolve('artifacts/new-mv3'),profile=await mkdtemp(join(tmpdir(),'kjg-media-mv3-'));
+const runName=process.env.RUN_NAME??'new-mv3';if(!/^[a-z0-9-]{1,64}$/.test(runName))throw Error('invalid-run-name');
+const out=resolve('artifacts',runName),profile=await mkdtemp(join(tmpdir(),'kjg-media-mv3-'));
 await mkdir(out,{recursive:true});let context,page;
 try{
  const extension=resolve('examples/mv3');
@@ -11,9 +12,10 @@ try{
  page=await context.newPage();await page.goto('https://www.youtube.com/watch?v=Y-rmzh0PI3c',{waitUntil:'domcontentloaded',timeout:30000});
  const reject=page.getByRole('button',{name:/Reject all|모두 거부/i}).first();if(await reject.count())await reject.click();
  await page.waitForSelector('video',{timeout:20000});await page.evaluate(()=>{const v=document.querySelector('video');v.muted=true;void v.play().catch(()=>{});});
- await page.waitForFunction(()=>window.mediaPipelineExample?.stats().windows>=3,{},{timeout:60000});
+ await page.waitForFunction(()=>{const s=window.mediaPipelineExample?.stats();return s?.windows>=3&&s.last;},{},{timeout:60000});
  const saving=[];page.on('download',download=>{const name=download.suggestedFilename();if(/^[\w.-]+\.(png|wav|json)$/.test(name))saving.push(download.saveAs(resolve(out,name)));});
  await page.evaluate(()=>window.mediaPipelineExample.exportLast());await page.waitForTimeout(1000);await Promise.all(saving);
+ if(saving.length<3)throw Error('export-files-missing');
  const beforeStop=await page.evaluate(()=>({ua:navigator.userAgent,stats:window.mediaPipelineExample.stats(),playbackTime:document.querySelector('video').currentTime,quality:document.querySelector('video').getVideoPlaybackQuality().droppedVideoFrames}));
  await worker.evaluate(()=>chrome.storage.local.set({enabled:false}));
  await page.waitForFunction(()=>window.mediaPipelineExample.status().state==='stopped');

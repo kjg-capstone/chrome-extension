@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { captureMse } from '../dist/index.js';
 function fakeRealm(){
  class SB extends EventTarget {timestampOffset=0;appendWindowStart=0;appendWindowEnd=Infinity;mode='segments';seen=[];appendBuffer(data){if(data==='fail')throw new RangeError('native');this.seen.push(data);}abort(){}remove(){}changeType(){}}
- class MS {addSourceBuffer(){return new SB();}}
+ class MS {addSourceBuffer(){return new SB();}removeSourceBuffer(){}}
  return {SourceBuffer:SB,MediaSource:MS,URL:{createObjectURL:()=> 'blob:local',revokeObjectURL:()=>{}}};
 }
 test('capture preserves native arguments, buffer ownership, return/error behavior and cleanup',async()=>{
@@ -14,7 +14,13 @@ test('capture preserves native arguments, buffer ownership, return/error behavio
  assert.equal(sb.seen[0],view);assert.equal(bytes.byteLength,4);assert.throws(()=>sb.appendBuffer('fail'),/native/);
  await Promise.resolve();assert.deepEqual([...events.find(e=>e.type==='append').data],[1,2]);
  realm.URL.createObjectURL(ms);assert.equal(handle.sourceIdFor({src:'blob:local'}),'source-1');
+ realm.URL.revokeObjectURL('blob:local');assert.equal(handle.sourceIdFor({src:'blob:local'}),'source-1');
  handle.stop();handle.stop();assert.equal(realm.SourceBuffer.prototype.appendBuffer,old);assert.equal(handle.pendingBytes,0);
+});
+test('SourceBuffer removal is reported with runtime IDs',async()=>{
+ const realm=fakeRealm(),events=[];const handle=captureMse(e=>events.push(e),32,realm);
+ const ms=new realm.MediaSource(),sb=ms.addSourceBuffer('audio/webm; codecs="opus"');ms.removeSourceBuffer(sb);await Promise.resolve();
+ assert.equal(events.at(-1).type,'remove-track');assert.equal(events.at(-1).bufferId,'buffer-1');handle.stop();
 });
 test('capture budget reports gaps and consumer exceptions do not break playback',async()=>{
  const realm=fakeRealm(),events=[];const handle=captureMse(e=>{events.push(e);throw Error('consumer');},2,realm);

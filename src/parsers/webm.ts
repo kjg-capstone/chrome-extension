@@ -36,6 +36,7 @@ export class WebMDemuxer implements Demuxer {
   push(data:Uint8Array):DemuxResult {
     this.pending.append(data); const result:DemuxResult={samples:[]};
     while(this.pending.data.length){
+      if(result.samples.length>=10_000)fail('webm-packet-limit');
       if(this.clusterEnd!==null&&this.pending.offset>=this.clusterEnd){this.clusterEnd=null;this.clusterTime=null;}
       const x=head(this.pending.data);if(!x)break;
       if([0x1a45dfa3,0x18538067,0x1f43b675].includes(x.id)){
