@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+tests/.fixtures/
+*.mp4
+*.webm
+*.wav
+*.m4a
+*.mkv
