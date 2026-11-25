@@ -1,12 +1,20 @@
 # SnapGuard 크롬 확장
 
 YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프스케어가 화면에 나오기 전에 소리를 끄거나 화면을 가린다.
-선행 버퍼 추출은 [`media-pipeline`](https://github.com/kjg-capstone/media-pipeline)을 쓴다.
+선행 버퍼 추출은 [`packages/media-pipeline`](packages/media-pipeline)이 맡는다.
+(원래 별도 저장소 kjg-capstone/media-pipeline이었고, 2026-11-25에 커밋 기록째 이 저장소로 합쳤다.)
 
 > 상태: 확장 전체 흐름은 동작한다. **판정 모델과 피처는 아직 확정 전**이라 임시 규칙 판정기(`rule-v0`)와
 > 현재 학습 데이터(train_250)의 18개 피처로 돌아간다. 모델·피처를 바꾸는 방법은 [docs/model-contract.md](docs/model-contract.md).
 
 ## 구조
+
+```
+packages/media-pipeline/   선행 버퍼 추출 모듈 (MSE 훅·fMP4/WebM 파싱·WebCodecs 디코딩). 자체 README·테스트 있음
+src/                       확장 본체 (아래)
+static/                    manifest.json, popup.html, models/
+tools/                     export_model.py (모델 → model.json), reference_features.py (피처 파이썬 기준 구현)
+```
 
 ```
 [YouTube 페이지 · MAIN world, document_start]  src/main/index.ts
@@ -27,9 +35,11 @@ YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프
 ## 빌드와 설치
 
 ```sh
-npm install        # ../media-pipeline 이 빌드되어 있어야 함 (cd ../media-pipeline && npm ci && npm run build)
-npm run build      # dist/ 생성
+npm install
+npm run build      # dist/ 생성 (packages/media-pipeline/src 를 직접 번들하므로 따로 빌드할 필요 없음)
 ```
+
+media-pipeline 자체 테스트는 그 폴더에서 따로 돌린다: `cd packages/media-pipeline && npm ci && npm run check`
 
 크롬 → 확장 프로그램 관리 → 개발자 모드 → "압축해제된 확장 프로그램을 로드합니다" → `dist/` 선택.
 YouTube 영상을 **새로 열거나 새로고침**해야 동작한다 (초기 세그먼트를 처음부터 잡아야 함).

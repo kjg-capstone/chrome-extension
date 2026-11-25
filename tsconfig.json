@@ -8,7 +8,10 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "paths": {
+      "@kjg-capstone/media-pipeline": ["./packages/media-pipeline/src/index.ts"]
+    }
   },
   "include": ["src/**/*.ts"]
 }

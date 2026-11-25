@@ -10,11 +10,9 @@
     "test": "npm run build && node --test tests/*.test.mjs",
     "check": "npm run typecheck && npm test"
   },
-  "dependencies": {
-    "@kjg-capstone/media-pipeline": "file:../media-pipeline"
-  },
   "devDependencies": {
     "@types/chrome": "^0.3.8",
+    "@types/dom-webcodecs": "^0.1.17",
     "esbuild": "^0.25.12",
     "playwright": "^1.65.1",
     "typescript": "^5.9.3"
