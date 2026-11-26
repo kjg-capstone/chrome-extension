@@ -19,6 +19,8 @@ import { FeatureLog } from '../debug/csv.js';
 declare global {
   interface Window {
     __snapguard?: { status(): StatusReport; plan(): unknown; settings(): Settings };
+    /** 검증 스크립트(scripts/verify-alignment.mjs)만 설정한다. 같은 페이지 메모리 안에서만 쓰이고 저장되지 않는다. */
+    __snapguardVerify?: (w: AnalysisWindow) => void;
   }
 }
 
@@ -77,6 +79,11 @@ function boot(): void {
 
   async function onWindow(w: AnalysisWindow, signal: AbortSignal): Promise<void> {
     if (signal.aborted || stopped) return;
+    try {
+      window.__snapguardVerify?.(w);
+    } catch {
+      /* 검증 훅 오류는 본 흐름에 영향 없음 */
+    }
     plan.setVideo(w.videoId);
     log.setVideo(w.videoId);
     lastLead = w.leadSeconds;
