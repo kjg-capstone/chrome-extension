@@ -1,12 +1,23 @@
 /**
  * MAIN world, document_start 에 주입되는 본체.
  * media-pipeline(선행 버퍼) → GridAssembler(0.5초 격자) → FeatureExtractor → Detector → ProtectionPlan → Scheduler
- * 영상·소리 데이터는 이 world 밖으로 나가지 않는다. 밖(bridge)과는 설정·명령·상태 JSON 문자열만 주고받는다.
+ * 내장 판정기 모드: 영상·소리 데이터는 이 world 밖으로 나가지 않는다. 밖(bridge)과는 설정·명령·상태 JSON 문자열만 주고받는다.
+ * 로컬 서버 모드(settings.engine='server'): 0.5초 틱(소리 + 고른 프레임 1장)을 bridge → background → 127.0.0.1 서버로 보내고
+ *   점수만 돌려받는다. 같은 컴퓨터 밖으로는 나가지 않고, 어디에도 저장하지 않는다.
  */
 import { createMediaPipeline, type AnalysisWindow, type PipelineStatus } from '@kjg-capstone/media-pipeline';
-import { SAMPLE_RATE } from '../shared/constants.js';
-import { DEFAULT_SETTINGS, EVENTS, type Command, type ProtectionState, type Settings, type StatusReport } from '../shared/protocol.js';
-import { GridAssembler } from '../stream/assembler.js';
+import { CAPTURE_MAX_HEIGHT, CAPTURE_MAX_WIDTH, SAMPLE_RATE } from '../shared/constants.js';
+import {
+  DEFAULT_SETTINGS,
+  EVENTS,
+  type Command,
+  type ProtectionState,
+  type ServerRequestBody,
+  type ServerScores,
+  type Settings,
+  type StatusReport,
+} from '../shared/protocol.js';
+import { GridAssembler, type GridTick } from '../stream/assembler.js';
 import { FeatureExtractor, type FeatureTick } from '../features/extractor.js';
 import { loadDetector } from '../detector/load.js';
 import type { Detector } from '../detector/types.js';
@@ -45,6 +56,22 @@ function boot(): void {
   let stopped = false;
   const tickMs: number[] = [];
 
+  // ── 로컬 서버 모드 상태 ──
+  const server = {
+    session: '',
+    resets: 0,
+    engine: null as string | null,
+    defaultThreshold: null as number | null,
+    error: null as string | null,
+    ms: null as number | null,
+    inFlight: 0,
+  };
+  const useServer = () => settings.engine === 'server';
+  /** 탐색·영상 전환·끊김 때마다 새 세션 키 → 서버가 상태를 새로 시작한다 */
+  const newServerSession = (videoId: string, epoch: number) => {
+    server.session = `${videoId}:${epoch}:${++server.resets}:${Math.random().toString(36).slice(2, 8)}`;
+  };
+
   const getVideo = (): HTMLVideoElement | null =>
     document.querySelector<HTMLVideoElement>('video.html5-main-video') ?? document.querySelector('video');
 
@@ -56,7 +83,8 @@ function boot(): void {
     return document.documentElement.dataset.mediaId ?? 'local-fixture'; // 로컬 테스트 페이지
   };
 
-  const threshold = () => settings.threshold ?? detector.defaultThreshold;
+  const threshold = () =>
+    settings.threshold ?? (useServer() ? (server.defaultThreshold ?? 0.5) : detector.defaultThreshold);
 
   const scheduler = new Scheduler(plan, protector, getVideo, () => settings.action);
 
@@ -65,6 +93,10 @@ function boot(): void {
       history.push(tick);
       const keep = Math.max(detector.historyTicks, 1) + 4;
       if (history.length > keep) history.splice(0, history.length - keep);
+      if (useServer()) {
+        log.add(tick, NaN); // 판정은 서버가 한다. 피처 CSV 기록만 유지
+        continue;
+      }
       if (history.length <= detector.lookaheadTicks) continue;
       const target = history[history.length - 1 - detector.lookaheadTicks];
       const score = detector.score(history);
@@ -89,10 +121,14 @@ function boot(): void {
     lastLead = w.leadSeconds;
     delivered = true;
     const { ticks: grid, restarted } = assembler.push(w);
-    if (restarted) {
-      extractor.reset();
-      history = [];
+    if (restarted || !server.session.startsWith(`${w.videoId}:${w.epoch}:`)) {
+      if (restarted) {
+        extractor.reset();
+        history = [];
+      }
+      newServerSession(w.videoId, w.epoch);
     }
+    if (useServer() && grid.length) sendToServer(grid, w.videoId);
     const out: FeatureTick[] = [];
     for (const g of grid) {
       const t0 = performance.now();
@@ -107,6 +143,55 @@ function boot(): void {
     report();
   }
 
+  const b64 = (bytes: Uint8Array): string => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+
+  function sendToServer(grid: GridTick[], videoId: string): void {
+    const d = getVideo()?.duration;
+    const body: ServerRequestBody = {
+      session: server.session,
+      video_id: videoId,
+      duration: d && Number.isFinite(d) ? d : null,
+      ticks: grid.map((g) => {
+        const a = Float32Array.from(g.audio);
+        const f = g.frame;
+        return {
+          t: g.t,
+          sample_rate: SAMPLE_RATE,
+          audio: b64(new Uint8Array(a.buffer)),
+          frame: { width: f.width, height: f.height, format: 'rgba', time: g.frameTime, data: b64(new Uint8Array(f.rgba.buffer, f.rgba.byteOffset, f.rgba.byteLength)) },
+        };
+      }),
+    };
+    server.inFlight++;
+    window.dispatchEvent(new CustomEvent(EVENTS.ticks, { detail: JSON.stringify(body) }));
+  }
+
+  window.addEventListener(EVENTS.scores, (e) => {
+    let r: ServerScores;
+    try {
+      r = JSON.parse((e as CustomEvent<string>).detail) as ServerScores;
+    } catch {
+      return;
+    }
+    server.inFlight = Math.max(0, server.inFlight - 1);
+    server.error = r.error;
+    if (r.engine) server.engine = r.engine;
+    if (r.defaultThreshold !== null) server.defaultThreshold = r.defaultThreshold;
+    if (r.ms !== null) server.ms = r.ms;
+    if (r.session !== server.session || !useServer()) return; // 탐색 등으로 지난 세션의 답
+    for (const s of r.scores) {
+      ticks++;
+      lastScore = s.score;
+      overlay.pushScore(s.t, s.score);
+      if (s.alert ?? s.score >= threshold()) plan.add(s.t, s.score, settings.preSeconds, settings.postSeconds);
+    }
+    report();
+  });
+
   const pipeline = createMediaPipeline({
     getPlayback() {
       const video = getVideo();
@@ -118,8 +203,8 @@ function boot(): void {
     windowSeconds: 2,
     intervalSeconds: 1.9,
     minLeadSeconds: 2.5,
-    maxWidth: 160,
-    maxHeight: 90,
+    maxWidth: CAPTURE_MAX_WIDTH,
+    maxHeight: CAPTURE_MAX_HEIGHT,
     sampleRate: SAMPLE_RATE,
     onWindow,
     onStatus(s) {
@@ -139,6 +224,7 @@ function boot(): void {
     const s = pipelineStatus;
     if (s?.state === 'unsupported') return 'unsupported';
     if (s?.state === 'error') return 'error';
+    if (useServer() && server.error) return 'error';
     if (s?.code === 'window-became-too-late' || (delivered && lastLead < settings.preSeconds)) return 'late';
     return delivered ? 'protecting' : 'starting';
   }
@@ -148,9 +234,15 @@ function boot(): void {
     const video = getVideo();
     return {
       state: state(),
-      code: modelError ? `model-error:${modelError}` : (pipelineStatus?.code ?? 'not-started'),
+      code: useServer() && server.error
+        ? server.error
+        : modelError && !useServer()
+          ? `model-error:${modelError}`
+          : (pipelineStatus?.code ?? 'not-started'),
       videoId: getVideoId(),
-      detector: detector.name,
+      detector: useServer()
+        ? `로컬 서버 ${server.engine ?? '(응답 대기)'}${server.ms === null ? '' : ` · ${server.ms.toFixed(1)}ms`}`
+        : detector.name,
       leadSeconds: video && delivered ? Math.max(0, lastLead) : (pipelineStatus?.leadSeconds ?? 0),
       ticks,
       lastScore,

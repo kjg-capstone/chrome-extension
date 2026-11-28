@@ -56,6 +56,8 @@ async function main(): Promise<void> {
   const thresholdValue = $('thresholdValue');
   const useModel = $<HTMLInputElement>('useModelThreshold');
   const debug = $<HTMLInputElement>('debug');
+  const engine = $<HTMLSelectElement>('engine');
+  engine.value = s.engine;
 
   enabled.checked = s.enabled;
   action.value = s.action;
@@ -89,6 +91,12 @@ async function main(): Promise<void> {
     void update({ threshold: Number(threshold.value) });
   });
   debug.addEventListener('change', () => update({ debugOverlay: debug.checked }));
+  engine.addEventListener('change', async () => {
+    await update({ engine: engine.value as Settings['engine'] });
+    // 서버 세션은 처음 틱부터 받아야 하므로 새로고침
+    const tab = await activeTab();
+    if (tab?.id) await chrome.tabs.reload(tab.id);
+  });
   $('exportCsv').addEventListener('click', () => command('export-csv'));
   $('clearSchedule').addEventListener('click', () => command('clear-schedule'));
 

@@ -21,7 +21,7 @@ try {
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--autoplay-policy=no-user-gesture-required'],
   });
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15000 }));
-  await worker.evaluate(() => chrome.storage.local.set({ settings: { enabled: true, action: 'both', threshold: 0.05, preSeconds: 1, postSeconds: 1.5, debugOverlay: true } }));
+  await worker.evaluate((e) => chrome.storage.local.set({ settings: { enabled: true, action: 'both', threshold: 0.05, preSeconds: 1, postSeconds: 1.5, debugOverlay: true, engine: e } }), process.env.ENGINE ?? 'builtin');
   const page = await context.newPage();
   await page.goto(`https://www.youtube.com/watch?v=${videoId}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const reject = page.getByRole('button', { name: /Reject all|모두 거부/i }).first();
@@ -65,6 +65,8 @@ try {
     playbackStart: samples[0].t,
     playbackEnd: samples.at(-1).t,
     playerError: samples.find((s) => s.err)?.err ?? null,
+    playerErrorAtSample: samples.findIndex((s) => s.err),
+    maxPlayback: Math.max(...samples.map((s) => s.t)),
     samplesWhilePlaying: playing.length,
     insidePlan: covered.length,
     insidePlanProtected: correct,

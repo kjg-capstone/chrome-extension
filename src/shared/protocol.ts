@@ -2,6 +2,9 @@
 
 export type ProtectAction = 'mute' | 'blur' | 'both';
 
+/** builtin: 확장 안 판정기(model.json·rule-v0) / server: 로컬 파이썬 서버(server/)가 판정 */
+export type EngineMode = 'builtin' | 'server';
+
 export interface Settings {
   enabled: boolean;
   action: ProtectAction;
@@ -12,6 +15,7 @@ export interface Settings {
   /** 점프스케어 시점 이후 몇 초까지 가릴지 */
   postSeconds: number;
   debugOverlay: boolean;
+  engine: EngineMode;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -21,6 +25,7 @@ export const DEFAULT_SETTINGS: Settings = {
   preSeconds: 1.0,
   postSeconds: 1.5,
   debugOverlay: false,
+  engine: 'builtin',
 };
 
 export type ProtectionState =
@@ -53,7 +58,34 @@ export const EVENTS = {
   model: 'snapguard:model',
   command: 'snapguard:command',
   status: 'snapguard:status',
+  /** bridge → MAIN: 로컬 서버가 돌려준 점수 (JSON 문자열) */
+  scores: 'snapguard:scores',
+  /**
+   * MAIN → bridge: 로컬 서버로 보낼 틱 (ServerRequestBody JSON 문자열). 서버 모드일 때만 보낸다.
+   * window.postMessage는 YouTube 자체 message 리스너도 받아 플레이어 오류를 일으켜서, 전용 이벤트를 쓴다.
+   */
+  ticks: 'snapguard:ticks',
 } as const;
+
+/** bridge → MAIN 점수 */
+export interface ServerScores {
+  session: string;
+  scores: { t: number; score: number; alert: boolean | null }[];
+  engine: string | null;
+  lookaheadTicks: number | null;
+  defaultThreshold: number | null;
+  /** 서버 연결 실패 등. 정상이면 null */
+  error: string | null;
+  ms: number | null;
+}
+
+/** 서버로 보내는 JSON 본문 (base64는 MAIN world에서 만든다) */
+export interface ServerRequestBody {
+  session: string;
+  video_id: string;
+  duration: number | null;
+  ticks: { t: number; sample_rate: number; audio: string; frame: { width: number; height: number; format: 'rgba'; time: number; data: string } }[];
+}
 
 export type Command = 'export-csv' | 'clear-schedule';
 
@@ -62,4 +94,5 @@ export type RuntimeMessage =
   | { type: 'status'; status: StatusReport }
   | { type: 'get-model' }
   | { type: 'get-status' }
-  | { type: 'command'; command: Command };
+  | { type: 'command'; command: Command }
+  | { type: 'server-ticks'; body: ServerRequestBody };

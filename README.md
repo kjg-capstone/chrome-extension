@@ -13,12 +13,13 @@ YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프
 packages/media-pipeline/   선행 버퍼 추출 모듈 (MSE 훅·fMP4/WebM 파싱·WebCodecs 디코딩). 자체 README·테스트 있음
 src/                       확장 본체 (아래)
 static/                    manifest.json, popup.html, models/
+server/                    로컬 판정 서버 (파이썬). 팝업에서 "판정 → 로컬 서버"를 고르면 사용. server/README.md
 tools/                     export_model.py (모델 → model.json), reference_features.py (피처 파이썬 기준 구현)
 ```
 
 ```
 [YouTube 페이지 · MAIN world, document_start]  src/main/index.ts
-  media-pipeline            2초 구간을 1.9초마다 (0.1초 겹침), 160x90, 22,050Hz
+  media-pipeline            2초 구간을 1.9초마다 (0.1초 겹침), 최대 320x180, 22,050Hz
    → stream/assembler.ts    학습 데이터와 같은 0.5초 격자 틱으로 정렬 (ffmpeg fps=2 프레임 선택 규칙 재현)
    → features/              피처 묶음(FeatureGroup)별 계산. 지금은 ETL v1 18개
    → detector/              Detector 인터페이스. rule-v0(임시) 또는 model.json(트리 앙상블)
@@ -30,7 +31,11 @@ tools/                     export_model.py (모델 → model.json), reference_fe
 [popup]      src/popup/          켜기·차단 방식·민감도·디버그·CSV 저장
 ```
 
-영상 프레임과 PCM은 MAIN world 밖으로 나가지 않는다. 파일로 저장하지도 않는다 (피처 CSV 저장은 사용자가 누를 때만, 숫자만).
+내장 판정기 모드에서 영상 프레임과 PCM은 MAIN world 밖으로 나가지 않는다. 파일로 저장하지도 않는다 (피처 CSV 저장은 사용자가 누를 때만, 숫자만).
+
+**로컬 서버 모드** (`server/`): 틱마다 0.5초 소리와 고른 프레임 1장을 MAIN → bridge(전용 이벤트) → background → `http://127.0.0.1:8765`로 보내고 점수만 받는다.
+같은 컴퓨터 밖으로는 나가지 않고, 서버는 크롬 확장 origin의 요청만 받는다.
+(`window.postMessage`는 YouTube 자체 리스너도 받기 때문에 쓰지 않는다.)
 
 ## 빌드와 설치
 
@@ -78,6 +83,10 @@ node scripts/verify-alignment.mjs [videoId] [재생 초] [탐색 위치 초] [�
 - 모든 쌍이 화면에 나오기 **전에** 꺼내졌다 (실제 시각 기준 최소 3.9초 전). 최소값은 재생 시작 직후 구간이다.
 - 소리는 10ms 크기 곡선 상호상관으로 +0.03~0.04초. 측정 방식(ScriptProcessor 1024샘플 버퍼, captureStream 지연)의 오차 범위이고, 0.5초 틱·1초 선행 차단보다 훨씬 작다.
 - 반복 자동 실행 시 YouTube가 "문제가 발생했습니다"로 재생을 막는 경우가 있다. **확장 없이(`NOEXT=1`)도 똑같이 발생**하므로 확장 문제가 아니다 (로그인 없는 자동화 브라우저 제한으로 보임).
+
+로컬 서버 모드 (2026-11-29, 가짜 모델 `dummy-loudness`, 기준 0.05, 소리 켜고 45초):
+`Y-rmzh0PI3c`에서 서버 점수 105개 수신, 서버 처리 0.1ms, 차단 구간 안 323개 관찰 중 323개 차단, 구간 밖 차단 0개.
+같은 날 반복 실행하자 약 40초 지점에서 YouTube "문제가 발생했습니다"가 났다. **내장 모드에서도 같은 시점에 똑같이 나서** 서버 모드 문제가 아니다.
 
 | 테스트 | 확인하는 것 |
 |---|---|

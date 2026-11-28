@@ -19,6 +19,8 @@ export interface GridTick {
   gray: Float64Array;
   /** 고른 프레임의 실제 타임스탬프 (디버그용) */
   frameTime: number;
+  /** 고른 프레임 원본 (캡처 크기 RGBA). 로컬 서버로 보낼 때 쓴다 */
+  frame: { width: number; height: number; rgba: Uint8ClampedArray };
 }
 
 const EPS = 1e-6;
@@ -112,6 +114,7 @@ export class GridAssembler {
         audio: this.buf.slice(a0, a0 + SAMPLES_PER_TICK),
         gray: toGray(frame.rgba, frame.width, frame.height),
         frameTime: frame.ts,
+        frame: { width: frame.width, height: frame.height, rgba: frame.rgba },
       });
       this.nextTick++;
     }

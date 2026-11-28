@@ -3,9 +3,18 @@
  * - 설정(chrome.storage) → MAIN world로 전달
  * - 모델 파일(background가 읽음) → MAIN world로 전달
  * - MAIN world 상태 → background(배지)·popup으로 전달
- * 영상·소리 데이터는 다루지 않는다.
+ * - (서버 모드일 때만) MAIN world가 넘긴 틱(0.5초 소리 + 프레임 1장, JSON)을 background → 로컬 서버로 보내고,
+ *   점수를 MAIN world로 돌려준다. 저장하지 않는다.
  */
-import { DEFAULT_SETTINGS, EVENTS, type RuntimeMessage, type Settings, type StatusReport } from './shared/protocol.js';
+import {
+  DEFAULT_SETTINGS,
+  EVENTS,
+  type RuntimeMessage,
+  type ServerRequestBody,
+  type ServerScores,
+  type Settings,
+  type StatusReport,
+} from './shared/protocol.js';
 
 let lastStatus: StatusReport | null = null;
 const toMain = (name: string, detail: string) => window.dispatchEvent(new CustomEvent(name, { detail }));
@@ -31,6 +40,31 @@ window.addEventListener(EVENTS.status, (e) => {
   } catch {
     /* 무시 */
   }
+});
+
+window.addEventListener(EVENTS.ticks, (e) => {
+  let body: ServerRequestBody;
+  try {
+    body = JSON.parse((e as CustomEvent<string>).detail) as ServerRequestBody;
+    if (typeof body.session !== 'string' || !Array.isArray(body.ticks)) return;
+  } catch {
+    return;
+  }
+  chrome.runtime
+    .sendMessage({ type: 'server-ticks', body } satisfies RuntimeMessage)
+    .then((res: ServerScores) => toMain(EVENTS.scores, JSON.stringify(res)))
+    .catch(() => {
+      const err: ServerScores = {
+        session: body.session,
+        scores: [],
+        engine: null,
+        lookaheadTicks: null,
+        defaultThreshold: null,
+        error: 'extension-message-failed',
+        ms: null,
+      };
+      toMain(EVENTS.scores, JSON.stringify(err));
+    });
 });
 
 chrome.storage.onChanged.addListener((changes) => {
