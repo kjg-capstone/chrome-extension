@@ -35,7 +35,7 @@ async function callServer(body: ServerRequestBody): Promise<ServerScores> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(30_000), // 무거운 모델은 처음 선행 버퍼를 한꺼번에 처리하느라 늦다 (선행 30초 이상이라 늦은 점수도 쓸모 있음)
     });
     const j = (await res.json()) as {
       scores?: ServerScores['scores'];

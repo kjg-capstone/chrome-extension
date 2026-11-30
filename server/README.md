@@ -24,6 +24,27 @@ python -m snapguard_server --engine m4_engine:create   # 실제 모델: 모듈:�
 확장 팝업에서 **판정 → 로컬 서버**를 고르면 탭이 새로고침되고 서버로 판정한다.
 상태 줄에 `로컬 서버 <engine 이름> · <처리 ms>`가 보이면 연결된 것이다. 서버가 꺼져 있으면 `server-unreachable`.
 
+## 민재 M4_Ensemble 엔진 (`snapguard_m4/`)
+
+```sh
+cd server
+sh setup_m4.sh                      # .venv 생성 + 패키지 + lightgbm/torch OpenMP 충돌 해결 (macOS, brew 의 libomp 불필요)
+# 민재 번들(git에 안 올림)을 server/bundle/ 에: checkpoints/ models/ scalers_and_params/ contracts/ src/ samples/ reference_video_scores.csv
+.venv/bin/python -m snapguard_server --engine snapguard_m4:create          # 5개 fold 평균
+SNAPGUARD_M4_FOLDS=0 .venv/bin/python -m snapguard_m4.parity              # 민재 기준 점수와 대조 (기준 영상은 fold0 검증 영상)
+```
+
+- 학습 코드 함수(`bundle/src`)를 그대로 불러 피처를 만든다. 피처 이름·순서는 시작할 때 LightGBM 모델 5종과 대조한다.
+- 점수는 **17틱(8.5초) 늦게** 나온다: 기본 모델이 미래 8틱 + 파생 피처 1틱 선행, 스태커가 다시 미래 8틱.
+- 2026-11-30 결과
+  - 대조 (`parity.py`, fold0, 기준 영상 541초): 민재 기준 점수와 상관 0.957, 평균 절대 차이 0.0055. 0.275 넘는 틱 기준 11개 / 우리 9개, 두 점프스케어 구간(235초, 439초) 모두 일치. 틱당 40ms
+  - 실제 YouTube (`ENGINE=server`, 5 fold, `Y-rmzh0PI3c` 약 40초 재생): 점수 90개 수신, 엔진 오류 0, 선행 약 33초, 요청당 250~430ms(4틱).
+    공포 장면이 없는 영상이라 점수 약 0.001 → 테스트 기준 0.05 미만이라 차단 0건 (e2e 는 차단이 없으면 FAILED 로 끝남). 43초쯤 YouTube 자체 오류 (확장 없이도 남)
+- 검증 안 된 부분 (민재에게 요청함):
+  - 파생 피처 24개 중 6개 식 (`derived.py` 의 `[추정]`). 나머지 18개는 샘플 CSV 와 오차 0
+  - M4_Final 의 놀람·의미 피처 RobustScaler (지금은 M3 값 + 영상 1편 근사 `approx_m4final_semantic_scaler.json`)
+  - M4_Final 용 PCA (지금은 M4_LGBM 의 PCA 를 씀), Onset 513D 의 사전 로짓 (지금은 −5.5)
+
 ## 모델 붙이기 (민재 작업 범위)
 
 [`snapguard_server/engine.py`](snapguard_server/engine.py)의 `Engine`, `Session`만 구현하면 된다. 서버·확장 쪽은 건드릴 필요 없다.

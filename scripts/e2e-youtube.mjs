@@ -61,6 +61,8 @@ try {
     videoId,
     unmuted,
     states,
+    codes: [...new Set(samples.map((s) => s.status?.code))],
+    maxScores: Math.max(0, ...samples.map((s) => s.status?.ticks ?? 0)),
     lastStatus: last,
     playbackStart: samples[0].t,
     playbackEnd: samples.at(-1).t,

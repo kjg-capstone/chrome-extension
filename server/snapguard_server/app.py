@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+import traceback
 import time
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ API_VERSION = 1
 MAX_BODY = 16 * 1024 * 1024
 MAX_SESSIONS = 16
 SESSION_IDLE_SEC = 600
+ORDER_WAIT_SEC = 25.0  # 앞 틱 요청을 기다리는 최대 시간
 
 
 class BadRequest(Exception):
@@ -68,6 +70,10 @@ class Sessions:
         self.lock = threading.Lock()
         self.items: "OrderedDict[str, Tuple[Session, threading.Lock, List[float]]]" = OrderedDict()
         # 값: (세션, 세션 잠금, [마지막 틱 시각, 마지막 사용 시각])
+        # 같은 세션 요청이 동시에 오면 (처음 선행 버퍼를 한꺼번에 보낼 때) 첫 틱 시각 순서대로 처리한다.
+        # threading.Lock 은 도착 순서를 보장하지 않아, 순서가 바뀌면 "중간 틱 빠짐"으로 세션이 재시작됐다.
+        self.order = threading.Condition()
+        self.pending: Dict[str, List[float]] = {}
 
     def get(self, key: str, info: SessionInfo) -> Tuple[Session, threading.Lock, List[float]]:
         now = time.monotonic()
@@ -102,6 +108,25 @@ def handle_ticks(sessions: Sessions, body: Dict[str, Any]) -> Dict[str, Any]:
     ticks = [parse_tick(d) for d in raw_ticks]
     info = SessionInfo(video_id=video_id, duration=duration)
 
+    first = min((t.t for t in ticks), default=None)
+    if first is not None:
+        with sessions.order:
+            sessions.pending.setdefault(key, []).append(first)
+            sessions.order.wait_for(lambda: min(sessions.pending[key]) >= first, timeout=ORDER_WAIT_SEC)
+    try:
+        return _process(sessions, key, info, ticks)
+    finally:
+        if first is not None:
+            with sessions.order:
+                pend = sessions.pending.get(key, [])
+                if first in pend:
+                    pend.remove(first)
+                if not pend:
+                    sessions.pending.pop(key, None)
+                sessions.order.notify_all()
+
+
+def _process(sessions: Sessions, key: str, info: SessionInfo, ticks: List[Tick]) -> Dict[str, Any]:
     session, lock, state = sessions.get(key, info)
     out = []
     restarted = False
@@ -192,6 +217,7 @@ def make_handler(engine: Engine, sessions: Sessions, port: int, allow_no_origin:
             except json.JSONDecodeError:
                 return self._send(400, {"error": "bad-json"})
             except Exception as e:  # noqa: BLE001 — 모델 오류는 확장에 코드만 알린다
+                traceback.print_exc()  # 서버 콘솔에만 (코드 위치, 영상 데이터 없음)
                 return self._send(500, {"error": "engine-error", "detail": type(e).__name__})
             res.update(engine=engine.name, lookahead_ticks=engine.lookahead_ticks, default_threshold=engine.default_threshold)
             self._send(200, res)
