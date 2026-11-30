@@ -11,6 +11,7 @@ import base64
 import json
 import threading
 import traceback
+import os
 import time
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -126,6 +127,9 @@ def handle_ticks(sessions: Sessions, body: Dict[str, Any]) -> Dict[str, Any]:
                 sessions.order.notify_all()
 
 
+LOG_SCORES = os.environ.get("SNAPGUARD_LOG_SCORES") == "1"
+
+
 def _process(sessions: Sessions, key: str, info: SessionInfo, ticks: List[Tick]) -> Dict[str, Any]:
     session, lock, state = sessions.get(key, info)
     out = []
@@ -143,6 +147,18 @@ def _process(sessions: Sessions, key: str, info: SessionInfo, ticks: List[Tick])
             out.extend(session.push(tick))
             state[0] = tick.t
     ms = (time.perf_counter() - t0) * 1000
+    if LOG_SCORES:
+        # 진단용 (SNAPGUARD_LOG_SCORES=1): 세션 키·틱 시각·점수 숫자만. 소리·프레임은 남기지 않는다
+        tt = f"{ticks[0].t:.1f}~{ticks[-1].t:.1f}" if ticks else "-"
+        sc = " ".join(f"{x.t:.1f}:{x.score:.3f}" for x in out)
+        print(f"[ticks] {key} {tt}{' RESTART' if restarted else ''} {ms:.0f}ms | {sc}", flush=True)
+        # 입력 요약 (오프라인 디코딩과 대조용): 틱 시각 / 소리 RMS / 프레임 평균 밝기 / 크기 / 프레임 시각 차이
+        ins = " ".join(
+            f"{k.t:.1f}:{float(np.sqrt(np.mean(np.square(k.audio, dtype=np.float64)))):.4f}/{float(k.frame.mean()):.1f}"
+            f"/{k.frame.shape[1]}x{k.frame.shape[0]}/{k.frame_time - k.t:+.2f}"
+            for k in ticks
+        )
+        print(f"[input] {key} {ins}", flush=True)
     return {
         "scores": [{"t": s.t, "score": float(s.score), "alert": s.alert} for s in out],
         "restarted": restarted,

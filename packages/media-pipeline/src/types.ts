@@ -5,6 +5,8 @@ export interface EncodedSample extends TimeRange {
   dts: number;
   key: boolean;
   data: Uint8Array;
+  /** Decoder configuration from the init segment this sample followed (a quality switch brings a new one). */
+  config?: TrackConfig;
 }
 export interface TrackConfig {
   kind: TrackKind;

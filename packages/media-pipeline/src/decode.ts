@@ -34,13 +34,21 @@ export function alignPCM(chunks:PCMData[],start:number,end:number,targetRate?:nu
 }
 export async function decodeWindow(plan:WindowPlan,video:TrackConfig,audio:TrackConfig,options:DecodeOptions,signal?:AbortSignal):Promise<DecodedWindow> {
   if(!globalThis.VideoDecoder||!globalThis.AudioDecoder)fail('webcodecs-unavailable');
-  const vc:VideoDecoderConfig={codec:video.codec,codedWidth:video.width,codedHeight:video.height,...(video.description?{description:video.description}:{})};
-  const ac:AudioDecoderConfig={codec:audio.codec,sampleRate:audio.sampleRate!,numberOfChannels:audio.channels!,description:audio.description};
-  // A new Opus decoder applies pre-skip. Random-access windows already supply pre-roll;
-  // clear header pre-skip on the private description copy so it is not applied a second time.
-  if(audio.codec==='opus'&&audio.description){const description=audio.description.slice();if(description.length>=12){description[10]=0;description[11]=0;}ac.description=description;}
-  const [vs,as]=await Promise.all([VideoDecoder.isConfigSupported(vc),AudioDecoder.isConfigSupported(ac)]);
-  if(!vs.supported||!as.supported)fail('decoder-config-unsupported');if(signal?.aborted)fail('decode-cancelled');
+  const vcFor=(c:TrackConfig):VideoDecoderConfig=>({codec:c.codec,codedWidth:c.width,codedHeight:c.height,...(c.description?{description:c.description}:{})});
+  const acFor=(c:TrackConfig):AudioDecoderConfig=>{
+    const ac:AudioDecoderConfig={codec:c.codec,sampleRate:c.sampleRate!,numberOfChannels:c.channels!,description:c.description};
+    // A new Opus decoder applies pre-skip. Random-access windows already supply pre-roll;
+    // clear header pre-skip on the private description copy so it is not applied a second time.
+    if(c.codec==='opus'&&c.description){const description=c.description.slice();if(description.length>=12){description[10]=0;description[11]=0;}ac.description=description;}
+    return ac;
+  };
+  // Samples carry the config of the init segment they followed; a window can span an ABR quality switch.
+  const vcs=new Map<TrackConfig,VideoDecoderConfig>(),acs=new Map<TrackConfig,AudioDecoderConfig>();
+  for(const s of plan.video){const c=s.config??video;if(!vcs.has(c))vcs.set(c,vcFor(c));}
+  for(const s of plan.audio){const c=s.config??audio;if(!acs.has(c))acs.set(c,acFor(c));}
+  if(!vcs.size)vcs.set(video,vcFor(video));if(!acs.size)acs.set(audio,acFor(audio));
+  const support=await Promise.all([...[...vcs.values()].map(c=>VideoDecoder.isConfigSupported(c)),...[...acs.values()].map(c=>AudioDecoder.isConfigSupported(c))]);
+  if(support.some(x=>!x.supported))fail('decoder-config-unsupported');if(signal?.aborted)fail('decode-cancelled');
   let failed:string|undefined,bytes=0,nextFrame=plan.start,lastVideoEnd=plan.start,videoBegins=false;
   const frames:VideoFrameData[]=[],chunks:PCMData[]=[];
   const scale=Math.min(1,(options.maxWidth??video.width!)/video.width!,(options.maxHeight??video.height!)/video.height!);
@@ -72,18 +80,28 @@ export async function decodeWindow(plan:WindowPlan,video:TrackConfig,audio:Track
   }});
   let timer:ReturnType<typeof setTimeout>|undefined;
   let abort:()=>void=()=>{};
+  const cancelled=new Promise<never>((_,reject)=>{abort=()=>reject(new Error('decode-cancelled'));signal?.addEventListener('abort',abort,{once:true});});
+  const timeout=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('decode-timeout')),options.timeoutMs);});
+  cancelled.catch(()=>{});timeout.catch(()=>{});
+  const guard=<T>(p:Promise<T>)=>Promise.race([p,timeout,cancelled]);
   try {
-    vd.configure(vc);ad.configure(ac);
     // Bound decoder input queues; hardware decoder latency is not a reason to queue all future data.
+    let vcur:TrackConfig|undefined;
     for(let i=0;i<plan.video.length;i++){
       if(signal?.aborted)fail('decode-cancelled');
-      const s=plan.video[i];vd.decode(new EncodedVideoChunk({type:s.key?'key':'delta',timestamp:Math.round(s.start*1e6),duration:Math.round((s.end-s.start)*1e6),data:s.data}));
+      const s=plan.video[i],c=s.config??video;
+      if(c!==vcur){if(vcur)await guard(vd.flush());vd.configure(vcs.get(c)!);vcur=c;}
+      vd.decode(new EncodedVideoChunk({type:s.key?'key':'delta',timestamp:Math.round(s.start*1e6),duration:Math.round((s.end-s.start)*1e6),data:s.data}));
       if(i%16===15)await new Promise<void>(resolve=>setTimeout(resolve,0));if(failed)fail(failed);
     }
-    for(const s of plan.audio){ad.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(s.start*1e6),duration:Math.round((s.end-s.start)*1e6),data:s.data}));if(failed)fail(failed);}
-    const cancelled=new Promise<never>((_,reject)=>{abort=()=>reject(new Error('decode-cancelled'));signal?.addEventListener('abort',abort,{once:true});});
-    const timeout=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('decode-timeout')),options.timeoutMs);});
-    await Promise.race([Promise.all([vd.flush(),ad.flush()]),timeout,cancelled]);
+    let acur:TrackConfig|undefined;
+    for(const s of plan.audio){
+      const c=s.config??audio;
+      if(c!==acur){if(acur)await guard(ad.flush());ad.configure(acs.get(c)!);acur=c;}
+      ad.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(s.start*1e6),duration:Math.round((s.end-s.start)*1e6),data:s.data}));if(failed)fail(failed);
+    }
+    if(!vcur)vd.configure(vcs.values().next().value!);if(!acur)ad.configure(acs.values().next().value!);
+    await guard(Promise.all([vd.flush(),ad.flush()]));
     if(failed)fail(failed);if(!frames.length||lastVideoEnd<plan.end-0.0001)fail('decoded-video-incomplete');
     const decodedAudio=alignPCM(chunks,plan.start,plan.end,options.sampleRate,options.maxOutputBytes-bytes);
     return {frames,audio:decodedAudio};

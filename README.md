@@ -20,7 +20,8 @@ cd server && sh setup_m4.sh                        # 파이썬 환경 (macOS)
 
 1. Chrome → `chrome://extensions` → 개발자 모드 → "압축해제된 확장 프로그램 로드" → `dist/`
 2. 팝업에서 **판정 → 로컬 서버**, 기준은 비워 둠 (모델 기준 0.275)
-3. YouTube 영상을 **처음부터** 재생. 상태 줄에 `로컬 서버 m4-ensemble-v1 …` 이 보이면 연결된 것
+3. YouTube 플레이어 설정(톱니바퀴)에서 **안정적인 볼륨 끄기** (아래 '알려진 한계' 참고)
+4. YouTube 영상을 **처음부터** 재생. 상태 줄에 `로컬 서버 m4-ensemble-v1 …` 이 보이면 연결된 것
    - 예: `-712lIK9DE8` 235초·439초, `ajlumNR36_c` 59초 에서 음소거 + 블러
 
 ## M4 연결 결과 (2026-11-30)
@@ -37,6 +38,17 @@ cd server && sh setup_m4.sh                        # 파이썬 환경 (macOS)
 - 점수는 8.5초(17틱) 늦게 나오지만 확장이 재생보다 10초 이상 앞서 처리해 차단 시점은 맞다.
 - 남은 과제는 **모델 일반화**: 민재 학습에 안 쓴 CC 영상 7편 중 기준 0.275 를 넘은 건 1편 (점프스케어 시점에 최고점이지만 0.1~0.26 인 영상이 있음).
 - 자세한 내용은 [server/README.md](server/README.md).
+
+### `ajlumNR36_c`(59초)를 실제 Chrome에서 못 막은 원인 (2026-11-30)
+
+1. **화질 자동 전환 때 캡처가 리셋됨** → 고침. YouTube가 화질을 바꿀 때마다 새 초기화 세그먼트를 붙이는데,
+   media-pipeline이 이를 "트랙이 바뀜"으로 보고 받아 둔 데이터를 모두 버렸다 (실제 로그: 19.5~33.5초 틱이 통째로 빠지고 세션 재시작).
+   이제 같은 종류 트랙의 새 초기화는 이어 받고, 샘플마다 자기 설정을 들고 있어 구간 안에서 화질이 바뀌면 디코더를 다시 설정한다.
+   YouTube가 앞쪽 버퍼를 다른 화질로 다시 붙이면 MSE 처럼 겹친 부분을 바꿔 끼운다 (`remove`·`abort` 도 리셋하지 않음).
+2. **안정적인 볼륨(DRC) 소리** → 사용자 설정. YouTube의 '안정적인 볼륨'이 켜져 있으면 동적 범위를 압축한 별도 오디오 트랙(`251-drc` 등)이 온다.
+   확장이 받은 소리는 DRC 트랙과 틱 RMS 평균 차이 0.0001로 일치, 일반 트랙과는 조용한 구간에서 2~6배 차이.
+   모델은 일반 트랙으로 학습돼서 같은 영상의 59.5초 점수가 0.356(일반) → 0.279(DRC)로 떨어진다. 실제 Chrome 기록 0.273 (기준 0.275 바로 아래).
+   화질은 영향이 거의 없다 (144p~1080p 모두 0.35~0.36).
 
 ## 구조
 
@@ -89,7 +101,7 @@ PYTHON=/path/to/python npm run check   # numpy, pandas, scikit-learn 이 있는 
 node scripts/e2e-youtube.mjs           # 실제 YouTube에서 차단·해제 확인 (npx playwright install chromium 필요)
 UNMUTED=1 node scripts/e2e-youtube.mjs # 소리 켠 채 재생해 음소거 동작까지 확인
 ENGINE=server THRESHOLD=model UNMUTED=1 node scripts/e2e-youtube.mjs -712lIK9DE8 30   # 로컬 서버(M4) 판정, 모델 기준
-# 옵션: START=초 (그 위치부터) · HEADED=1 (창 띄움) · TRACE=1 (1초마다 상태·점수 수)
+# 옵션: START=초 (그 위치부터) · HEADED=1 (창 띄움) · TRACE=1 (1초마다 상태·점수 수 + 파이프라인 리셋 기록) · STABLE_VOLUME=off (안정적인 볼륨 끄기) · QUALITY="tiny@8,hd720@16" (그 초에 화질 강제 변경)
 cd packages/media-pipeline && NO_EXPORT=1 FORCE_CODEC=h264 node scripts/youtube-check.mjs   # 실제 Chrome 에서 코덱 경로 (h264|vp9|av1)
 ```
 
@@ -136,6 +148,9 @@ node scripts/verify-alignment.mjs [videoId] [재생 초] [탐색 위치 초] [�
 - 영상 코덱: AV1·VP9·H.264(AVC)·HEVC, 소리: Opus·AAC 지원 (2026-11-30). DRM·Worker MSE 영상은 보호 불가로 표시.
 - 영상 시작·건너뛰기 직후 몇 초는 선행 데이터가 없어 보호 공백이 있다.
 - 확장을 껐다 켜면 새로고침이 필요하다.
+- **YouTube '안정적인 볼륨'이 켜져 있으면 점수가 낮아진다** (DRC 오디오, 위 원인 2). 지금은 사용자가 꺼야 한다.
+  모델 쪽 해결책: DRC 트랙으로도 학습(증강)하거나 DRC 영향이 적은 피처로 바꾸기.
+- 화질을 사람이 직접 바꾸면 YouTube가 플레이어를 새로 만들어(새 MediaSource) 선행 데이터를 다시 쌓는다. 자동 화질 전환은 끊기지 않는다.
 - 학습(ffmpeg 480p→160x90)과 확장(브라우저 축소)의 영상 축소 방식이 달라 영상 피처 값이 조금 다를 수 있다.
   실제 영상으로 학습 CSV와 대조해야 한다 (팝업의 "피처 CSV 저장").
 - 백그라운드 탭에서는 브라우저가 타이머를 늦춰 차단이 늦을 수 있다.

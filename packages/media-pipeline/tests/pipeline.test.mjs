@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMediaPipeline, pcmWav, windowMeasurement } from '../dist/index.js';
-import { mp4Fixture, webmFixture } from './fixtures.mjs';
+import { mp4Fixture, webmFixture, mp4InitFor, mp4Box, videoEntry } from './fixtures.mjs';
 const wait=()=>new Promise(r=>setTimeout(r,30));
 function fakeCodecs(hanging=false){
  const old={VideoDecoder:globalThis.VideoDecoder,AudioDecoder:globalThis.AudioDecoder,EncodedVideoChunk:globalThis.EncodedVideoChunk,EncodedAudioChunk:globalThis.EncodedAudioChunk,OffscreenCanvas:globalThis.OffscreenCanvas};
  class Chunk {constructor(o){Object.assign(this,o);}}
- class VD {static async isConfigSupported(){return {supported:true};}state='unconfigured';constructor(callbacks){this.callbacks=callbacks;}configure(){this.state='configured';}decode(c){this.callbacks.output({...c,close(){}});}async flush(){if(hanging)await new Promise(()=>{});}close(){this.state='closed';}}
+ class VD {static configs=[];static async isConfigSupported(){return {supported:true};}state='unconfigured';constructor(callbacks){this.callbacks=callbacks;}configure(c){this.state='configured';VD.configs.push(c);}decode(c){this.callbacks.output({...c,close(){}});}async flush(){if(hanging)await new Promise(()=>{});}close(){this.state='closed';}}
  class AD extends VD {decode(c){this.callbacks.output({timestamp:c.timestamp,sampleRate:48000,numberOfChannels:2,numberOfFrames:Math.round(c.duration/1e6*48000),copyTo(p){p.fill(0.1);},close(){}});}}
  class Canvas {constructor(width,height){this.width=width;this.height=height;}getContext(){return {drawImage(){},getImageData:()=>({data:new Uint8ClampedArray(this.width*this.height*4)})};}}
  Object.assign(globalThis,{VideoDecoder:VD,AudioDecoder:AD,EncodedVideoChunk:Chunk,EncodedAudioChunk:Chunk,OffscreenCanvas:Canvas});
@@ -72,4 +72,21 @@ test('WAV header and sanitized measurements preserve audio format without raw me
  assert.equal(d.getUint32(24,true),48000);assert.equal(d.getUint16(22,true),2);assert.equal(d.getUint32(40,true),8);assert.equal(d.getInt16(44,true),-32768);
  const w={videoId:'fixture',windowId:'1',epoch:1,start:1,end:2,frames:[],audio,playbackTime:0,leadSeconds:1,processingMs:2,codecs:{video:'av01',audio:'opus'}};
  const json=JSON.stringify(windowMeasurement(w));assert.ok(json.includes('new-execution'));assert.ok(!json.includes('planes'));assert.ok(!json.includes('https://'));
+});
+test('an ABR quality switch (new init, re-appended range) keeps the epoch and decodes with the new config',async()=>{
+ const restore=fakeCodecs();const outputs=[],states=[];
+ const pipeline=createMediaPipeline({getPlayback:()=>({videoId:'fixture',time:0}),windowSeconds:0.02,intervalSeconds:1,minLeadSeconds:0,pollMs:10,maxWidth:16,onStatus:s=>states.push(s),onWindow:w=>{outputs.push(w);}});
+ try{
+  pipeline.start({capture:false});
+  const meta={sourceId:'source-x',bufferId:'v',mime:'video/mp4; codecs="av01.0.08M.08"'},append={type:'append',timestampOffset:0,windowStart:0,windowEnd:Infinity,mode:'segments'};
+  const {init,media}=mp4Fixture();const hdInit=mp4InitFor('av01',videoEntry(128,72),[mp4Box('av1C',Uint8Array.of(0x81,0,0,0))]);
+  pipeline.ingest({type:'track',...meta});pipeline.ingest({...append,...meta,sequence:1,data:init});pipeline.ingest({...append,...meta,sequence:2,data:media});
+  pipeline.ingest({type:'gap',...meta,code:'sourcebuffer-remove'});pipeline.ingest({type:'gap',...meta,code:'sourcebuffer-abort'});
+  const hdMedia=media.slice();hdMedia[hdMedia.length-1]^=0xff;  // same times, other quality's bytes
+  pipeline.ingest({...append,...meta,sequence:3,data:hdInit});pipeline.ingest({...append,...meta,sequence:4,data:hdMedia});
+  const am={sourceId:'source-x',bufferId:'a',mime:'audio/webm; codecs="opus"'};pipeline.ingest({type:'track',...am});pipeline.ingest({...append,...am,sequence:1,data:webmFixture()});
+  await wait();  assert.equal(pipeline.getStatus().epoch,0);assert.ok(!states.some(s=>s.state==='gap'||s.code==='track-initialization-changed'));
+  assert.ok(outputs.length>=1);assert.equal(outputs[0].epoch,0);
+  assert.equal(globalThis.VideoDecoder.configs.filter(c=>c.codedWidth).at(-1).codedWidth,128);
+ }finally{pipeline.stop();restore();}
 });

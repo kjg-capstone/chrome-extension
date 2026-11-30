@@ -85,7 +85,13 @@ export class MediaPipeline {
       }
       if(this.sourceId&&event.sourceId!==this.sourceId)return;
       if(!this.sourceId)this.sourceId=event.sourceId;
-      if(event.type==='gap') {this.reset(true);this.emit('gap',event.code);return;}
+      if(event.type==='gap') {
+        // YouTube trims the back buffer and replaces the forward buffer on quality switches. Captured copies stay valid
+        // (re-appends replace what they overlap), so these must not throw away the session.
+        if(event.code==='sourcebuffer-remove')return;
+        if(event.code==='sourcebuffer-abort'){this.tracks.get(event.bufferId)?.parser.reset(true);return;}
+        this.reset(true);this.emit('gap',event.code);return;
+      }
       if(event.type==='remove-track'){this.reset(true);this.tracks.delete(event.bufferId);this.emit('waiting','sourcebuffer-removed');return;}
       let track=this.tracks.get(event.bufferId);
       if(event.type==='track'){
@@ -107,7 +113,11 @@ export class MediaPipeline {
       track.sequence=event.sequence;track.offset=event.timestampOffset;track.windowStart=event.windowStart;track.windowEnd=event.windowEnd;
       if(!Number.isFinite(track.offset))fail('invalid-timestamp-offset');
       const result=track.parser.push(event.data);
-      if(result.config){if(track.store){this.reset(true);this.emit('waiting','track-initialization-changed');}track.store=new SampleStore(result.config);}
+      if(result.config){
+        // A new init of the same kind is an ABR quality switch: keep what was captured; later samples carry the new config.
+        if(track.store?.config.kind===result.config.kind)track.store.config=result.config;
+        else {if(track.store){this.reset(true);this.emit('waiting','track-initialization-changed');}track.store=new SampleStore(result.config);}
+      }
       if(!track.store&&result.samples.length)fail('missing-init');
       const samples=result.samples.map(s=>({...s,start:s.start+track.offset,end:s.end+track.offset,dts:s.dts+track.offset})).filter(s=>s.end>track!.windowStart&&s.start<track!.windowEnd);
       if(samples.some(s=>{

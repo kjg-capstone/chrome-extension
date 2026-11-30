@@ -16,10 +16,23 @@ test('selection is ahead, decodes from keyframe and respects cursor',()=>{
  assert.equal(selectWindow(v,a,{...o,currentTime:13}).state,'insufficient');
  assert.equal(selectWindow(v,a,{...o,maxDecodeSeconds:1}).state,'insufficient');
 });
-test('duplicate appends are idempotent but replacement bytes are rejected',()=>{
+test('identical re-appends are ignored; other bytes replace what they overlap (MSE semantics)',()=>{
  const {v}=stores();v.add([sample(10)]);assert.equal(v.samples.length,4);
- assert.throws(()=>v.add([{...sample(10),data:Uint8Array.of(2)}]),/replacement/);
+ // ABR switch: a new quality re-appends [11,13) starting at a keyframe; the old 11,12 are replaced, 13 is kept
+ const hd={kind:'video',codec:'av01',container:'mp4',width:1920,height:1080};
+ v.add([{...sample(11),data:Uint8Array.of(2),config:hd},{...sample(12,false),data:Uint8Array.of(2),config:hd}]);
+ assert.deepEqual(v.samples.map(s=>[s.start,s.config===hd]),[[10,false],[11,true],[12,true],[13,false]]);
+ // replacing a keyframe alone drops the old deltas that predicted from it, up to the next keyframe
+ const w=stores().v;w.add([{...sample(10),data:Uint8Array.of(9)}]);assert.deepEqual(w.samples.map(s=>s.start),[10,13]);
  v.prune(12);assert.equal(v.samples[0].key,true);
+});
+test('a window across a quality switch needs a keyframe where the config changes',()=>{
+ const {v,a}=stores(),o={currentTime:8,nextStart:12,windowSeconds:1,minLeadSeconds:2,maxDecodeSeconds:10};
+ const hd={kind:'video',codec:'av01',container:'mp4'};
+ v.add([{...sample(12,false),data:Uint8Array.of(3),config:hd}]);  // switch at a non-key frame: not decodable from 10
+ assert.equal(selectWindow(v,a,o).plan.start,13);  // skips to the next keyframe
+ v.add([{...sample(12,true),data:Uint8Array.of(4),config:hd}]);
+ const r=selectWindow(v,a,o);assert.equal(r.state,'ready');assert.equal(r.plan.start,12);assert.deepEqual(r.plan.video.map(s=>s.start),[12]);
 });
 test('PCM is trimmed on sample boundaries without filling gaps',()=>{
  const chunks=[{start:0,sampleRate:10,channels:1,planes:[Float32Array.from([0,1,2,3,4])]},{start:0.5,sampleRate:10,channels:1,planes:[Float32Array.from([5,6,7,8,9])]}];
