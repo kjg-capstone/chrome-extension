@@ -29,7 +29,7 @@ import { FeatureLog } from '../debug/csv.js';
 
 declare global {
   interface Window {
-    __snapguard?: { status(): StatusReport; plan(): unknown; settings(): Settings };
+    __snapguard?: { status(): StatusReport; plan(): unknown; settings(): Settings; events(): unknown[] };
     /** 검증 스크립트(scripts/verify-alignment.mjs)만 설정한다. 같은 페이지 메모리 안에서만 쓰이고 저장되지 않는다. */
     __snapguardVerify?: (w: AnalysisWindow) => void;
   }
@@ -49,6 +49,7 @@ function boot(): void {
   const log = new FeatureLog(extractor.names);
   let history: FeatureTick[] = [];
   let pipelineStatus: PipelineStatus | null = null;
+  const statusEvents: { at: number; code: string; epoch: number; lead: number }[] = [];
   let lastLead = 0;
   let ticks = 0;
   let lastScore: number | null = null;
@@ -209,6 +210,11 @@ function boot(): void {
     onWindow,
     onStatus(s) {
       pipelineStatus = s;
+      // 진단용: 상태 코드가 바뀐 순간만 최근 200개 (코드·epoch·재생 위치 숫자만)
+      if (statusEvents.at(-1)?.code !== s.code || statusEvents.at(-1)?.epoch !== s.epoch) {
+        statusEvents.push({ at: +(getVideo()?.currentTime ?? 0).toFixed(2), code: s.code, epoch: s.epoch, lead: +s.leadSeconds.toFixed(1) });
+        if (statusEvents.length > 200) statusEvents.shift();
+      }
       if (s.code === 'seek-reset' || s.code.startsWith('video-changed') || s.code === 'media-source-changed') {
         assembler.reset();
         extractor.reset();
@@ -328,5 +334,5 @@ function boot(): void {
   }
   window.addEventListener('pagehide', stopAll, { once: true });
 
-  window.__snapguard = { status, plan: () => plan.list(), settings: () => settings };
+  window.__snapguard = { status, plan: () => plan.list(), settings: () => settings, events: () => [...statusEvents] };
 }
