@@ -1,5 +1,14 @@
 # 검증 기록
 
+## 추가 (2026-11-30): VP9·H.264·AAC 지원
+
+- 자동 테스트 27개 통과 (`tests/codecs.test.mjs`: avcC/vpcC/esds 설정, WebM VP9 키프레임·프레임 길이, VP9 키프레임 프로필 / `timeline.test.mjs`: H.264 B-프레임 참조 포함).
+- Google Chrome 158 headless, `NO_EXPORT=1 FORCE_CODEC=… node scripts/youtube-check.mjs` (파일 저장 없음, 숫자만). `FORCE_CODEC` 는 `MediaSource.isTypeSupported` 에서 다른 코덱을 숨겨 YouTube 가 그 형식을 주게 한다.
+  - `-712lIK9DE8` (AV1 없음): h264 → `avc1.4D401E` + `mp4a.40.2` 44.1kHz, vp9 → `vp09.00.51.08…` + Opus. 각각 1초 구간 3개 전달
+  - `Y-rmzh0PI3c`: av1 → `av01.0.04M.08` + Opus, h264 → `avc1.4D4015` + `mp4a.40.2`. 각각 구간 3개
+- 확장 e2e (Playwright Chromium, H.264 없는 빌드라 YouTube 가 VP9 를 줌): `-712lIK9DE8` 30초, 틱 87개·차단 구간 7개·구간 안 106샘플 모두 보호·누수 0 (E2E PASSED). 이전에는 `waiting-single-audio-video-pair` 로 보호 불가였음.
+
+
 검증일: 2026-11-07. 이 문서는 신규 모듈 실행 결과다. 2026-11-02 첨부 PoC의 약 21초 수치는 [별도 문서](poc-provenance.md)에만 기록한다.
 
 ## 자동 검사

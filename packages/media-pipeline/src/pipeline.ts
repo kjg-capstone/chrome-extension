@@ -92,8 +92,11 @@ export class MediaPipeline {
         if(track){this.reset(true);track=undefined;this.tracks.delete(event.bufferId);}
         if(this.tracks.size>=4){this.emit('unsupported','track-count-limit');return;}
         let parser:Demuxer;
-        if(/^video\/mp4\s*;\s*codecs\s*=\s*["']?av01\./i.test(event.mime))parser=new MP4Demuxer(event.mime,this.options.maxPendingBytes);
-        else if(/^audio\/webm\s*;\s*codecs\s*=\s*["']?opus/i.test(event.mime))parser=new WebMDemuxer(this.options.maxPendingBytes);
+        // Video: AV1, H.264, VP9, VP8, HEVC. Audio: Opus, AAC. Container follows the MIME; codec details come from init.
+        const codecs=event.mime.match(/codecs\s*=\s*["']?([^"']+)/i)?.[1]??'';
+        const ok=/^video\//i.test(event.mime)?/^(av01|avc[13]|vp0?9|vp8|hvc1|hev1)\b/i.test(codecs):/^(opus|mp4a)\b/i.test(codecs);
+        if(ok&&/^(video|audio)\/mp4\b/i.test(event.mime))parser=new MP4Demuxer(event.mime,this.options.maxPendingBytes);
+        else if(ok&&/^(video|audio)\/webm\b/i.test(event.mime))parser=new WebMDemuxer(this.options.maxPendingBytes,event.mime);
         else {this.emit('unsupported','unsupported-container-or-codec');return;}
         this.tracks.set(event.bufferId,{parser,mime:event.mime,sourceId:event.sourceId,sequence:0,offset:0,windowStart:0,windowEnd:Infinity});return;
       }

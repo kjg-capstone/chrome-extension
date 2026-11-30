@@ -1,6 +1,6 @@
 # 브라우저 미디어 파이프라인
 
-YouTube 재생 중 **아직 재생되지 않은 MSE 데이터**를 복사하여 AV1 영상 프레임과 Opus PCM 오디오를 반복 전달하는 브라우저용 TypeScript 모듈이다. UMP 네트워크 응답을 직접 파싱하거나 미디어 다운로드 URL을 수집하지 않는다.
+YouTube 재생 중 **아직 재생되지 않은 MSE 데이터**를 복사하여 영상 프레임(AV1·VP9·H.264·HEVC)과 PCM 오디오(Opus·AAC)를 반복 전달하는 브라우저용 TypeScript 모듈이다. UMP 네트워크 응답을 직접 파싱하거나 미디어 다운로드 URL을 수집하지 않는다.
 
 점프스케어 모델, 구간 분류, 정확한 사건 시점 추정, 경고·블러·음량 조절과 제품용 확장은 포함하지 않는다. `examples/mv3`는 초기 주입과 시작·중지 검증용이다.
 
@@ -24,8 +24,8 @@ npm run check
 | 모듈 | 역할 |
 |---|---|
 | `src/capture.ts` | MAIN realm의 MSE 메서드 훅, private byte copy, 원래 메서드 보존, 정리 |
-| `src/parsers/mp4.ts` | 증분 fMP4 init·fragment 파싱, AV1 샘플·DTS·PTS·keyframe |
-| `src/parsers/webm.ts` | 증분 EBML·Cluster 파싱, Opus 패킷·CodecDelay·종료 패딩 |
+| `src/parsers/mp4.ts` | 증분 fMP4 init·fragment 파싱, AV1·H.264(avcC)·VP9(vpcC)·HEVC(hvcC)·AAC(esds) 샘플·DTS·PTS·keyframe |
+| `src/parsers/webm.ts` | 증분 EBML·Cluster 파싱, VP9·VP8 프레임(키프레임에서 프로필·비트 깊이), Opus 패킷·CodecDelay·종료 패딩 |
 | `src/timeline.ts` | 연속 범위 교집합, keyframe/preroll을 포함하는 선행 구간 선택 |
 | `src/decode.ts` | WebCodecs 디코딩, RGBA/PCM 추출, 선택적 축소·FPS 제한·리샘플 |
 | `src/pipeline.ts` | 반복 스케줄러, epoch 폐기, 단일 작업 역압력, 상태 전달 |
@@ -169,7 +169,8 @@ CHROMIUM_PATH="/path/to/chrome-for-testing" npm run test:mv3
 
 ## 미지원 범위와 알려진 한계
 
-- AV1/fMP4 단일 video track 및 Opus/WebM 단일 mono/stereo audio track을 우선 지원한다. AVC·VP9·AAC·혼합 트랙 MP4·WebM lacing·음수 DiscardPadding 등은 거부한다.
+- 단일 video track: AV1·H.264(avc1/avc3)·VP9·HEVC (fMP4), VP9·VP8 (WebM). 단일 audio track: AAC (fMP4), Opus mono/stereo (WebM). 혼합 트랙 MP4·암호화(encv/enca)·WebM lacing·음수 DiscardPadding 등은 거부한다.
+- H.264 B-프레임은 구간 끝 뒤에 표시되지만 먼저 디코딩해야 하는 참조 프레임까지 함께 넘긴다. WebM 영상 SimpleBlock 은 길이가 없어 BlockDuration/DefaultDuration 이 없으면 다음 프레임이 올 때까지 마지막 프레임을 보류한다.
 - MAIN window MSE만 관찰한다. Worker MSE, ManagedMediaSource, DRM/EME는 지원하지 않는다. Worker 경로는 훅에 나타나지 않아 데이터 대기 상태가 지속될 수 있다.
 - 초기화 세그먼트는 과거 SourceBuffer에서 역으로 꺼낼 수 없다. late hook·중지 후 재시작·누락 후 완전한 경계가 오지 않는 경우 새로고침이 필요하다.
 - 손실 후 임의 바이트 탐색으로 경계를 추측하지 않는다. MP4는 다음 append의 명확한 박스 경계, WebM은 유효한 Cluster+Timestamp가 필요하다. absolute base-data-offset을 쓰는 MP4는 손실 후 안전한 복원이 안 되면 실패한다.

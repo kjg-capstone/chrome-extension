@@ -49,7 +49,11 @@ export function selectWindow(video:SampleStore,audio:SampleStore,options:{curren
       const start=first.start,end=start+windowSeconds;
       const key=video.samples.filter(s=>s.key&&s.dts<=first.dts+EPS&&s.start>=range.start-EPS&&start-s.start<=maxDecodeSeconds-windowSeconds).at(-1);
       if(!key)continue;
-      const v=video.samples.filter(s=>s.dts>=key.dts-EPS&&s.start<end-EPS);
+      // H.264 B-frames: a frame shown before `end` can be decoded after a reference shown later, so take every
+      // sample up to the last decode time needed (outputs at or after `end` are dropped by the decoder step).
+      const needed=video.samples.filter(s=>s.dts>=key.dts-EPS&&s.start<end-EPS);
+      const lastDts=Math.max(...needed.map(s=>s.dts));
+      const v=video.samples.filter(s=>s.dts>=key.dts-EPS&&s.dts<=lastDts+EPS);
       const vr=continuousRanges(v);if(!vr.some(r=>r.start<=key.start+EPS&&r.end>=end-EPS))continue;
       const preRoll=Math.max(0.12,audio.config.seekPreRoll??0);
       const a=audio.samples.filter(s=>s.end>start-preRoll&&s.start<end);

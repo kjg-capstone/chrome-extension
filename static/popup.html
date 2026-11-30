@@ -19,6 +19,12 @@
 </head>
 <body>
   <h1>SnapGuard <label style="margin:0"><input type="checkbox" id="enabled"> 켜기</label></h1>
+  <label>판정
+    <select id="engine">
+      <option value="builtin">확장 내장 모델</option>
+      <option value="server">로컬 서버 (127.0.0.1:8765)</option>
+    </select>
+  </label>
   <label>차단 방식
     <select id="action">
       <option value="both">소리 끄기 + 화면 가리기</option>

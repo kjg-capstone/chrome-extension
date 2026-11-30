@@ -3,6 +3,7 @@ export function fail(code: string): never { throw new MediaPipelineError(code); 
 export function need(b: Uint8Array, p: number, n: number): void {
   if (!Number.isSafeInteger(p) || p < 0 || n < 0 || p + n > b.length) fail('truncated-container');
 }
+export function u16(b: Uint8Array, p: number): number { need(b,p,2); return (b[p]<<8)|b[p+1]; }
 export function u32(b: Uint8Array, p: number): number { need(b,p,4); return new DataView(b.buffer,b.byteOffset+p,4).getUint32(0); }
 export function i32(b: Uint8Array, p: number): number { need(b,p,4); return new DataView(b.buffer,b.byteOffset+p,4).getInt32(0); }
 export function u64(b: Uint8Array, p: number): number {

@@ -54,3 +54,13 @@ export const FRAME_PICK_OFFSET = 0.25;
 
 /** 직전 기록이 쌓이기 전(rms_surge는 10틱=5초)의 틱은 warm=false로 표시한다. */
 export const WARMUP_TICKS = 10;
+
+/**
+ * 선행 버퍼에서 꺼내는 프레임 크기 (가로세로비 유지, 최대값).
+ * 내장 피처는 이것을 160x90으로 다시 줄여 쓰고, 로컬 서버에는 이 크기 그대로 보낸다.
+ */
+export const CAPTURE_MAX_WIDTH = 320;
+export const CAPTURE_MAX_HEIGHT = 180;
+
+/** 로컬 판정 서버 (server/ 폴더, python -m snapguard_server). manifest host_permissions와 같아야 한다. */
+export const SERVER_URL = 'http://127.0.0.1:8765';

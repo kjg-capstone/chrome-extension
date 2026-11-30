@@ -10,18 +10,22 @@ import { join, resolve } from 'node:path';
 const videoId = process.argv[2] ?? 'Y-rmzh0PI3c'; // Blender Foundation 공개 영상 (media-pipeline 검증과 같은 영상)
 const seconds = Number(process.argv[3] ?? 45);
 const shot = process.env.SHOT; // 스크린샷 저장 경로 (선택)
+// START=초 : 그 위치로 이동해서 재생 (실제 점프스케어 구간 확인용)
+// THRESHOLD=model : 판정기(서버) 기본 기준을 씀 (M4 = 0.275). 기본은 0.05 (차단·해제 동작만 확인)
+const startAt = Number(process.env.START ?? 0);
+const threshold = process.env.THRESHOLD === 'model' ? null : Number(process.env.THRESHOLD ?? 0.05);
 const extension = resolve('dist');
 const profile = await mkdtemp(join(tmpdir(), 'snapguard-e2e-'));
 let context;
 try {
   context = await chromium.launchPersistentContext(profile, {
-    headless: true,
+    headless: process.env.HEADED !== '1', // HEADED=1 : 창을 띄워 실행 (headless 에서 YouTube 재생 오류가 날 때)
     channel: 'chromium', // 확장 로드는 headless shell이 아니라 전체 Chromium이 필요
     ignoreDefaultArgs: ['--disable-extensions'],
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--autoplay-policy=no-user-gesture-required'],
   });
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15000 }));
-  await worker.evaluate(() => chrome.storage.local.set({ settings: { enabled: true, action: 'both', threshold: 0.05, preSeconds: 1, postSeconds: 1.5, debugOverlay: true } }));
+  await worker.evaluate(([e, th]) => chrome.storage.local.set({ settings: { enabled: true, action: 'both', threshold: th, preSeconds: 1, postSeconds: 1.5, debugOverlay: true, engine: e } }), [process.env.ENGINE ?? 'builtin', threshold]);
   const page = await context.newPage();
   await page.goto(`https://www.youtube.com/watch?v=${videoId}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const reject = page.getByRole('button', { name: /Reject all|모두 거부/i }).first();
@@ -29,7 +33,7 @@ try {
   await page.waitForSelector('video', { timeout: 20000 });
   // UNMUTED=1 이면 소리를 켠 채 재생 (음소거 동작까지 확인). 기본은 음소거 재생 (블러만 확인)
   const unmuted = process.env.UNMUTED === '1';
-  await page.evaluate((u) => { const v = document.querySelector('video'); v.muted = !u; void v.play().catch(() => {}); }, unmuted);
+  await page.evaluate(([u, st]) => { const v = document.querySelector('video'); v.muted = !u; if (st > 0) v.currentTime = st; void v.play().catch(() => {}); }, [unmuted, startAt]);
 
   const samples = [];
   const t0 = Date.now();
@@ -61,16 +65,26 @@ try {
     videoId,
     unmuted,
     states,
+    threshold: threshold ?? 'model',
+    startAt,
+    codes: [...new Set(samples.map((s) => s.status?.code))],
+    // 차단 구간이 처음 예약됐을 때의 재생 위치 (구간 시작보다 앞서야 보호됨)
+    firstPlanAt: samples.find((s) => s.planSize > 0)?.t ?? null,
+    maxScores: Math.max(0, ...samples.map((s) => s.status?.ticks ?? 0)),
     lastStatus: last,
     playbackStart: samples[0].t,
     playbackEnd: samples.at(-1).t,
     playerError: samples.find((s) => s.err)?.err ?? null,
+    playerErrorAtSample: samples.findIndex((s) => s.err),
+    maxPlayback: Math.max(...samples.map((s) => s.t)),
     samplesWhilePlaying: playing.length,
     insidePlan: covered.length,
     insidePlanProtected: correct,
     outsidePlanProtected: leaks,
     plan: plan.map((iv) => [+iv.start.toFixed(2), +iv.end.toFixed(2)]),
   };
+  // TRACE=1 : 1초마다 재생 위치·상태 코드·받은 점수 수·선행 초 (점수가 왜 멈췄는지 볼 때)
+  if (process.env.TRACE === '1') for (const s of samples.filter((_, i) => i % 10 === 0)) console.log(`t=${s.t.toFixed(1)} ${s.status?.code} scores=${s.status?.ticks} lead=${s.status?.leadSeconds?.toFixed(1)} plan=${s.planSize}${s.err ? ' ERR' : ''}`);
   console.log(JSON.stringify(result, null, 1));
   const pass = last && !result.playerError && result.playbackEnd > seconds * 0.5 && last.ticks > 20 && covered.length > 0 && correct === covered.length && leaks === 0;
   console.log(pass ? 'E2E PASSED' : 'E2E FAILED');
