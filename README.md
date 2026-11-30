@@ -8,21 +8,72 @@ YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프
 > 실제 Chrome 에서 직접 판정을 확인했다. 영상 코덱은 AV1·VP9·H.264, 소리는 Opus·AAC 를 처리한다.
 > 서버 없이 쓰는 내장 판정기는 아직 임시 규칙(`rule-v0`)이다. 모델·피처 계약은 [docs/model-contract.md](docs/model-contract.md).
 
-## 빠른 시작 (M4 모델로 판정)
+## 팀원 로컬 실행 (M4 모델로 판정)
+
+코드는 이 저장소, 모델 파일은 **드라이브의 `snapguard-m4-bundle.zip`** (약 34MB, 팀 공유 폴더 [링크는 팀 채팅 참고]).
+번들에는 민재 모델 가중치·학습 코드 함수·전처리 값(`derived/`)이 들어 있다. 영상·소리 파일은 없다.
+**팀 밖으로 공유하지 않는다** (공개 링크 금지). 저장소에도 올리지 않는다 (`.gitignore` 의 `server/bundle/`).
+
+준비물: Chrome, Node.js (24에서 확인), Python 3.13 (3.13.2에서 확인)
+
+### 1. 확장 빌드·설치 (공통)
 
 ```sh
+git clone https://github.com/kjg-capstone/chrome-extension.git
+cd chrome-extension
 npm install && npm run build                       # dist/ 생성
-cd server && sh setup_m4.sh                        # 파이썬 환경 (macOS)
-# 민재 번들 → server/bundle/, 전체 압축본에서 M4_Final 전처리 값 뽑기 (자세한 건 server/README.md)
-.venv/bin/python -m snapguard_m4.refit <압축 푼 곳>/Data_analyze_jump_scare/new_version
+```
+
+Chrome → `chrome://extensions` → 개발자 모드 켜기 → "압축해제된 확장 프로그램 로드" → `dist/` 폴더
+
+### 2. 서버 설치·실행
+
+드라이브에서 받은 `snapguard-m4-bundle.zip` 을 `server/` 안에 푼다 → `server/bundle/checkpoints/` … 가 생기면 맞다.
+
+macOS (Apple Silicon에서 확인):
+
+```sh
+cd server
+unzip ~/Downloads/snapguard-m4-bundle.zip           # server/bundle/ 생성
+sh setup_m4.sh                                     # .venv + 패키지 + lightgbm/torch 충돌 해결. 마지막에 "M4 환경 OK"
 .venv/bin/python -m snapguard_server --engine snapguard_m4:create
 ```
 
-1. Chrome → `chrome://extensions` → 개발자 모드 → "압축해제된 확장 프로그램 로드" → `dist/`
-2. 팝업에서 **판정 → 로컬 서버**, 기준은 비워 둠 (모델 기준 0.275)
-3. YouTube 플레이어 설정(톱니바퀴)에서 **안정적인 볼륨 끄기** (아래 '알려진 한계' 참고)
-4. YouTube 영상을 **처음부터** 재생. 상태 줄에 `로컬 서버 m4-ensemble-v1 …` 이 보이면 연결된 것
+Windows (PowerShell, **아직 직접 확인 못 함**. `setup_m4.sh` 의 충돌 해결은 macOS 전용이라 Windows 에서는 건너뛴다):
+
+```powershell
+cd server
+Expand-Archive $HOME\Downloads\snapguard-m4-bundle.zip -DestinationPath .
+py -3.13 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt -r requirements-m4.txt
+.venv\Scripts\python -m snapguard_server --engine snapguard_m4:create
+```
+
+- 켜지는 데 20초쯤 걸린다 (모델 5 fold 로딩). `SnapGuard 로컬 서버: http://127.0.0.1:8765 engine=m4-ensemble-v1 (fold 0,1,2,3,4)` 가 보이면 준비 끝
+- 확인: 브라우저에서 `http://127.0.0.1:8765/v1/health` → `"ok": true`
+- 번들이 제대로 풀렸는지: `SNAPGUARD_M4_FOLDS=0 .venv/bin/python -m unittest tests.test_m4` (Windows 는 `.venv\Scripts\python`, 환경 변수는 `$env:SNAPGUARD_M4_FOLDS="0"`)
+
+### 3. 써 보기
+
+1. 확장 팝업에서 **판정 → 로컬 서버**, 기준은 비워 둠 (모델 기준 0.275). 탭이 새로고침된다
+2. YouTube 플레이어 설정(톱니바퀴)에서 **안정적인 볼륨 끄기** (켜져 있으면 점수가 낮게 나온다. 아래 원인 2 참고)
+3. 영상을 **처음부터** 재생. 상태 줄에 `로컬 서버 m4-ensemble-v1 …` 이 보이면 연결된 것
    - 예: `-712lIK9DE8` 235초·439초, `ajlumNR36_c` 59초 에서 음소거 + 블러
+   - 시작·건너뛰기 직후 몇 초는 선행 데이터가 없어 보호되지 않는다. 화질을 직접 바꾸면 처음부터 다시 쌓는다
+
+문제가 생기면: 상태 줄이 `server-unreachable` → 서버가 꺼져 있음. 점수가 안 쌓임 → 서버 창의 오류 확인.
+진단 로그가 필요하면 서버를 `SNAPGUARD_LOG_SCORES=1` 로 켠다 (점수·입력 요약 숫자만 찍힘).
+
+### 번들을 처음부터 만들 때 (보통은 필요 없음)
+
+민재 핸드오프 번들 → `server/bundle/`, 그다음 민재 전체 압축본(Data_analyze_jump_scare.zip)에서 M4_Final 전처리 값을 뽑는다.
+
+```sh
+cd server
+.venv/bin/python -m snapguard_m4.refit <압축 푼 곳>/Data_analyze_jump_scare/new_version   # → bundle/derived/
+```
+
+드라이브용 압축은 `server/` 에서 `zip -qr -X snapguard-m4-bundle.zip bundle -x '*/__pycache__/*' '*.pyc' '*/.DS_Store'`.
 
 ## M4 연결 결과 (2026-11-30)
 
