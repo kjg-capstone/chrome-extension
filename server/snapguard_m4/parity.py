@@ -4,16 +4,13 @@
 영상·소리는 ffmpeg 파이프로 메모리에서만 다루고 파일로 저장하지 않는다. 숫자만 출력한다.
 
   cd server && SNAPGUARD_M4_FOLDS=0 .venv/bin/python -m snapguard_m4.parity            # 기준 영상 yt_-712lIK9DE8 (fold0 검증 영상)
-  ... -m snapguard_m4.parity --write-approx   # 이 영상으로 M4_Final 의미 피처 스케일러 근사값 저장 (UNVERIFIED)
 """
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -65,7 +62,6 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--video", default="-712lIK9DE8")
     ap.add_argument("--limit", type=float, default=0.0, help="앞에서부터 이 초까지만 (0 = 전체)")
-    ap.add_argument("--write-approx", action="store_true")
     a = ap.parse_args()
 
     t0 = time.time()
@@ -120,15 +116,6 @@ def main() -> None:
                 x, y = mine[c].to_numpy(float)[:kk], ref_rows[c].to_numpy(float)[:kk]
                 cc = np.corrcoef(x, y)[0, 1] if x.std() > 0 and y.std() > 0 else float("nan")
                 print(f"  {group} {c:28s} {np.max(np.abs(x - y)):10.4g} {cc:7.3f}")
-    if a.write_approx:
-        c = sem.median()
-        s = sem.quantile(0.75) - sem.quantile(0.25)
-        s[s <= 0] = 1.0
-        out = {"note": f"UNVERIFIED: 영상 1편({a.video})의 중앙값·IQR. 민재 학습 RobustScaler 가 오면 교체",
-               "center": {k: float(c[k]) for k in SEMANTIC_COLS}, "scale": {k: float(s[k]) for k in SEMANTIC_COLS}}
-        p = Path(__file__).with_name("approx_m4final_semantic_scaler.json")
-        p.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"근사 스케일러 저장: {p.name}")
 
 
 if __name__ == "__main__":

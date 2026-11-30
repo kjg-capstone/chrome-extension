@@ -9,7 +9,9 @@
   그래서 점수는 17틱(8.5초) 늦게 나온다. 확장은 보통 15초 이상 앞서 틱을 보낸다.
 
 피처 계산은 학습 코드 함수를 그대로 부른다 (최근 WINDOW 틱만 잘라서, 결과는 처음부터 계산한 것과 같다).
-검증 안 된 부분 (UNVERIFIED): derived.py 의 파생 피처 24개, M4_Final 의미 피처 스케일러, Onset 513D 사전 로짓.
+학습 때 맞춘 값 (bundle/derived/, refit_m4final.py 로 민재 학습 데이터에서 다시 뽑음, OOF 예측과 오차 5e-5 이하):
+  m4_final_prep_fold{k}.npz  M4_Final 의 RobustScaler(놀람 3D + 의미 22D), YAMNet/MobileNet StandardScaler + PCA(32)
+  onset_513d_metrics.json    Onset 513D 의 fold별 사전 로짓 (민재 checkpoints/m4_ensemble)
 
 환경변수
   SNAPGUARD_M4_FOLDS   쓸 fold 목록 (기본 "0,1,2,3,4", 평균). 대조용으로는 "0".
@@ -43,8 +45,6 @@ META_WINDOW = 96  # 메타 피처 (과거 60틱 중앙값 + 미래 8틱)
 EMA_ALPHA = 0.5
 THRESHOLD = 0.275
 
-# UNVERIFIED: 학습 때 fold별 사전 로짓(_prior_logit(y_onset))이 번들에 없다. 학습 crop 의 onset 비율 약 0.4% 로 추정
-ONSET_INIT_LOGIT = float(os.environ.get("SNAPGUARD_M4_ONSET_INIT", "-5.5"))
 
 SURPRISE_COLS = ["surprise_aud", "surprise_vis", "surprise_joint"]
 PROB_COLS = ["p_m4_full", "p_m4_audio", "p_lgbm_onset", "p_m4f_event", "p_m4f_onset", "p_m3_surp", "p_m1_surp"]
@@ -117,15 +117,16 @@ class FoldModels:
         self.lr_int = float(np.asarray(f["logreg_intercept"]).reshape(-1)[0])
         self.w_lr, self.w_bin = st["blend_weights"]["logreg"], st["blend_weights"]["meta_lgbm_bin"]
 
-        # UNVERIFIED: M4_Final 은 학습 때 놀람 3D + 의미 22D 를 RobustScaler 로 맞췄는데 그 값이 번들에 없다.
-        # 놀람 3D 는 M3 와 같은 학습 crop 에서 맞췄으므로 M3 값을 쓰고, 의미 22D 는 approx 파일(없으면 그대로)
-        self.sem_c = np.zeros(len(mj.m4f.SEMANTIC_ALL_COLS))
-        self.sem_s = np.ones(len(mj.m4f.SEMANTIC_ALL_COLS))
-        ap = os.path.join(os.path.dirname(__file__), "approx_m4final_semantic_scaler.json")
-        if os.path.exists(ap):
-            a = json.loads(open(ap, encoding="utf-8").read())
-            self.sem_c = np.asarray([a["center"][c] for c in mj.m4f.SEMANTIC_ALL_COLS])
-            self.sem_s = np.asarray([a["scale"][c] for c in mj.m4f.SEMANTIC_ALL_COLS])
+        # M4_Final 전처리 (train_m4_final.prepare_fold_features 와 같은 값)
+        d = B / "derived"
+        fp = np.load(d / f"m4_final_prep_fold{k}.npz")
+        if list(fp["scale_cols"]) != SURPRISE_COLS + list(mj.m4f.SEMANTIC_ALL_COLS):
+            raise RuntimeError(f"fold{k}: M4_Final 스케일러 열 구성이 다릅니다")
+        self.m4f_c, self.m4f_s = fp["rob_center"], fp["rob_scale"]
+        self.m4f_yam = (fp["yam_mean"], fp["yam_scale"], fp["yam_pca_mean"], fp["yam_pca_comp"])
+        self.m4f_mnv = (fp["mnv_mean"], fp["mnv_scale"], fp["mnv_pca_mean"], fp["mnv_pca_comp"])
+        info = json.loads((d / "onset_513d_metrics.json").read_text())["fold_info"]
+        self.onset_init = float(next(x["init_logit"] for x in info if int(x["fold"]) == k))
         self.checked_names = False
 
     # ---- 기본 모델 7개 ----
@@ -189,7 +190,7 @@ class FoldModels:
             "p_m1_surp": float(_sig(self.lgb_m1.predict(X286[r], num_threads=1))[0]),
             "p_m4_full": float(_sig(self.lgb_full.predict(full_row, num_threads=1))[0]),
             "p_m4_audio": float(_sig(self.lgb_audio.predict(audio_row, num_threads=1))[0]),
-            "p_lgbm_onset": float(_sig(self.lgb_onset.predict(full_row, num_threads=1) + ONSET_INIT_LOGIT)[0]),
+            "p_lgbm_onset": float(_sig(self.lgb_onset.predict(full_row, num_threads=1) + self.onset_init)[0]),
         }
 
         # 시퀀스 모델: [idx-40, idx+8], 영상 처음/끝은 가장자리 값 반복 (학습의 np.pad mode="edge")
@@ -201,20 +202,22 @@ class FoldModels:
         m3_cols = self.audio_cols + ["surprise_aud"] + self.video_cols + ["surprise_vis"] + self.cross_cols + ["surprise_joint"]
         xm3 = np.stack([col[c] for c in m3_cols], axis=1)[widx][None].astype(np.float32)
 
-        S = sem[mj.m4f.SEMANTIC_ALL_COLS].to_numpy(dtype=np.float64)
-        S = np.clip((S - self.sem_c) / self.sem_s, -5.0, 5.0)
-        for j, c in enumerate(mj.m4f.SEMANTIC_ALL_COLS):
-            col[c] = S[:, j].astype(np.float32)
-        Zy_c, Zm_c = np.clip(Zy, -5.0, 5.0), np.clip(Zm, -5.0, 5.0)  # UNVERIFIED: M4_Final 은 PCA 를 따로(seed 42) 맞춤
+        # M4_Final: 놀람 3D(원래 값) + 의미 22D 를 한 RobustScaler 로, 임베딩은 M4_Final 자체 PCA 로 (M4_LGBM 과 다름)
+        R = np.concatenate([surp, sem[mj.m4f.SEMANTIC_ALL_COLS].to_numpy(dtype=np.float64)], axis=1)
+        R = np.clip((R - self.m4f_c) / self.m4f_s, -5.0, 5.0).astype(np.float32)
+        m4_m3 = dict(col)
+        for j, c in enumerate(SURPRISE_COLS + list(mj.m4f.SEMANTIC_ALL_COLS)):
+            m4_m3[c] = R[:, j]
+        Zy4, Zm4 = _pca(yam, *self.m4f_yam), _pca(mnv, *self.m4f_mnv)
         for i in range(mj.m4f.PCA_DIM):
-            col[f"yamnet_pca_{i}"] = Zy_c[:, i]
-            col[f"mnv3_pca_{i}"] = Zm_c[:, i]
+            m4_m3[f"yamnet_pca_{i}"] = Zy4[:, i]
+            m4_m3[f"mnv3_pca_{i}"] = Zm4[:, i]
         m4_cols = (
             self.audio_cols + ["surprise_aud"] + mj.m4f.SEMANTIC_AUDIO_COLS + mj.m4f.YAMNET_PCA_COLS
             + self.video_cols + ["surprise_vis"] + mj.m4f.SEMANTIC_VIDEO_COLS + mj.m4f.MNV3_PCA_COLS
             + self.cross_cols + ["surprise_joint"] + mj.m4f.SEMANTIC_CROSS_COLS
         )
-        xm4 = np.stack([col[c] for c in m4_cols], axis=1)[widx][None].astype(np.float32)
+        xm4 = np.stack([m4_m3[c] for c in m4_cols], axis=1)[widx][None].astype(np.float32)
         with torch.inference_mode():
             ev3, _ = self.m3(torch.from_numpy(xm3))
             ev4, on4 = self.m4f(torch.from_numpy(xm4), return_concept_proj=False)
@@ -233,6 +236,12 @@ class FoldModels:
         p_lr = float(1.0 / (1.0 + np.exp(-z[0])))
         p_bin = float(self.meta_bin.predict(x, num_threads=1)[0])
         return self.w_lr * p_lr + self.w_bin * p_bin
+
+
+def _pca(x: np.ndarray, mean, scale, pca_mean, comp) -> np.ndarray:
+    """StandardScaler → PCA.transform (whiten 없음) → ±5 자르기. sklearn 객체 없이 같은 계산"""
+    z = (np.asarray(x, dtype=np.float64) - mean) / scale
+    return np.clip((z - pca_mean) @ comp.T, -5.0, 5.0).astype(np.float32)
 
 
 def mj_surprise_predict(model, arr: np.ndarray) -> np.ndarray:
@@ -393,7 +402,7 @@ class M4Engine(Engine):
         folds = [int(x) for x in os.environ.get("SNAPGUARD_M4_FOLDS", "0,1,2,3,4").split(",") if x.strip()]
         self.folds = [FoldModels(k) for k in folds]
         self.pre_models = PrecursorModels(mj.BUNDLE / "models", threads=int(os.environ.get("SNAPGUARD_M4_THREADS", "2")))
-        self.name = f"m4-ensemble-v1 (fold {','.join(map(str, folds))}, 검증 전)"
+        self.name = f"m4-ensemble-v1 (fold {','.join(map(str, folds))})"
 
     def new_session(self, info: SessionInfo) -> Session:
         return M4Session(self, info)

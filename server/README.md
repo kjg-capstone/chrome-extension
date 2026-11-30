@@ -29,21 +29,27 @@ python -m snapguard_server --engine m4_engine:create   # 실제 모델: 모듈:�
 ```sh
 cd server
 sh setup_m4.sh                      # .venv 생성 + 패키지 + lightgbm/torch OpenMP 충돌 해결 (macOS, brew 의 libomp 불필요)
-# 민재 번들(git에 안 올림)을 server/bundle/ 에: checkpoints/ models/ scalers_and_params/ contracts/ src/ samples/ reference_video_scores.csv
+# 1) 민재 번들(git에 안 올림)을 server/bundle/ 에: checkpoints/ models/ scalers_and_params/ contracts/ src/ samples/ reference_video_scores.csv
+# 2) 민재 전체 압축본(Data_analyze_jump_scare.zip)을 풀고, 번들에 없는 M4_Final 전처리 값·Onset 사전 로짓을 뽑는다 → bundle/derived/
+.venv/bin/python -m snapguard_m4.refit <압축 푼 곳>/Data_analyze_jump_scare/new_version
 .venv/bin/python -m snapguard_server --engine snapguard_m4:create          # 5개 fold 평균
 SNAPGUARD_M4_FOLDS=0 .venv/bin/python -m snapguard_m4.parity              # 민재 기준 점수와 대조 (기준 영상은 fold0 검증 영상)
 ```
 
 - 학습 코드 함수(`bundle/src`)를 그대로 불러 피처를 만든다. 피처 이름·순서는 시작할 때 LightGBM 모델 5종과 대조한다.
+- 파생 피처 24개(`derived.py`)는 민재 `build_causal_features.py`(15개)·`build_meta_desync_features.py`(9개)를 옮긴 것이다.
+  (`build_trainGPU_v2.py` 는 학습 CSV 를 만든 코드가 아님.) 학습 CSV 250편 전체와 대조해 오차 0 (`av_corr_5s` 만 2e-4)
+- `refit` 은 민재 `train_m4_final.prepare_fold_features` 와 같은 호출로 학습 fold 에서 RobustScaler·PCA 를 다시 맞춘다 (학습 안 함).
+  그 값으로 각 fold 검증 영상을 다시 예측하면 민재 OOF 예측과 최대 차이 5e-5.
 - 점수는 **17틱(8.5초) 늦게** 나온다: 기본 모델이 미래 8틱 + 파생 피처 1틱 선행, 스태커가 다시 미래 8틱.
-- 2026-11-30 결과
-  - 대조 (`parity.py`, fold0, 기준 영상 541초): 민재 기준 점수와 상관 0.957, 평균 절대 차이 0.0055. 0.275 넘는 틱 기준 11개 / 우리 9개, 두 점프스케어 구간(235초, 439초) 모두 일치. 틱당 40ms
-  - 실제 YouTube (`ENGINE=server`, 5 fold, `Y-rmzh0PI3c` 약 40초 재생): 점수 90개 수신, 엔진 오류 0, 선행 약 33초, 요청당 250~430ms(4틱).
-    공포 장면이 없는 영상이라 점수 약 0.001 → 테스트 기준 0.05 미만이라 차단 0건 (e2e 는 차단이 없으면 FAILED 로 끝남). 43초쯤 YouTube 자체 오류 (확장 없이도 남)
-- 검증 안 된 부분 (민재에게 요청함):
-  - 파생 피처 24개 중 6개 식 (`derived.py` 의 `[추정]`). 나머지 18개는 샘플 CSV 와 오차 0
-  - M4_Final 의 놀람·의미 피처 RobustScaler (지금은 M3 값 + 영상 1편 근사 `approx_m4final_semantic_scaler.json`)
-  - M4_Final 용 PCA (지금은 M4_LGBM 의 PCA 를 씀), Onset 513D 의 사전 로짓 (지금은 −5.5)
+- 2026-11-30 결과 (fold0, 기준 영상 `-712lIK9DE8` 541초)
+  - 민재 학습 피처를 그대로 넣었을 때: 기준 점수와 상관 0.9992, 0.275 넘는 11틱 전부 일치 → 모델·스태커 부분은 같다
+  - 실제 YouTube 디코딩부터 (`parity.py`): 상관 0.998, 평균 절대 차이 0.0012. 기준 11틱 / 우리 12틱 (두 점프스케어 구간 235초·439초 일치, 425.5초 1틱 추가). 틱당 40ms
+  - 남은 차이는 실시간 전조 피처: 컷 검출·얼굴 수·jcut 이 학습 때 내려받은 파일과 지금 디코딩한 프레임이 조금 달라 상관 0.6~0.9
+  - 확장 e2e (`ENGINE=server THRESHOLD=model`, VP9 영상 `-712lIK9DE8` 앞 30초): 점수 53개, 요청당 약 400ms(4틱), 선행 36초, 잘못 막음 0
+- CC 데이터셋(민재 학습에 안 쓴 영상) 7편 점프스케어 근처 최고 점수: 0.367(넘음) / 0.258 / 0.175 / 0.098 / 0.034 / 0.025 / 0.010.
+  기준 0.275 로는 1편만 잡힌다. 통합 문제가 아니라 모델 일반화 문제로 보임 (위 대조 결과)
+- 자동화 브라우저 한계: Playwright 브라우저에서는 YouTube 가 앞부분 약 60초까지만 재생한다 (확장 없이도 같음). 실제 확인은 Chrome 에서 직접
 
 ## 모델 붙이기 (민재 작업 범위)
 
