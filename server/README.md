@@ -26,6 +26,8 @@ python -m snapguard_server --engine m4_engine:create   # 실제 모델: 모듈:�
 
 ## 민재 M4_Ensemble 엔진 (`snapguard_m4/`)
 
+팀원은 드라이브의 `snapguard-m4-bundle.zip` 을 `server/` 에 풀면 아래 1)·2) 를 건너뛸 수 있다 (루트 README '팀원 로컬 실행').
+
 ```sh
 cd server
 sh setup_m4.sh                      # .venv 생성 + 패키지 + lightgbm/torch OpenMP 충돌 해결 (macOS, brew 의 libomp 불필요)
