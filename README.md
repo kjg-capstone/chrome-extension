@@ -4,8 +4,39 @@ YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프
 선행 버퍼 추출은 [`packages/media-pipeline`](packages/media-pipeline)이 맡는다.
 (원래 별도 저장소 kjg-capstone/media-pipeline이었고, 2026-11-25에 커밋 기록째 이 저장소로 합쳤다.)
 
-> 상태: 확장 전체 흐름은 동작한다. **판정 모델과 피처는 아직 확정 전**이라 임시 규칙 판정기(`rule-v0`)와
-> 현재 학습 데이터(train_250)의 18개 피처로 돌아간다. 모델·피처를 바꾸는 방법은 [docs/model-contract.md](docs/model-contract.md).
+> 상태 (2026-11-30): **민재 M4_Ensemble 모델을 로컬 서버로 붙여 실제 YouTube 에서 판정·차단까지 동작한다.**
+> 실제 Chrome 에서 직접 판정을 확인했다. 영상 코덱은 AV1·VP9·H.264, 소리는 Opus·AAC 를 처리한다.
+> 서버 없이 쓰는 내장 판정기는 아직 임시 규칙(`rule-v0`)이다. 모델·피처 계약은 [docs/model-contract.md](docs/model-contract.md).
+
+## 빠른 시작 (M4 모델로 판정)
+
+```sh
+npm install && npm run build                       # dist/ 생성
+cd server && sh setup_m4.sh                        # 파이썬 환경 (macOS)
+# 민재 번들 → server/bundle/, 전체 압축본에서 M4_Final 전처리 값 뽑기 (자세한 건 server/README.md)
+.venv/bin/python -m snapguard_m4.refit <압축 푼 곳>/Data_analyze_jump_scare/new_version
+.venv/bin/python -m snapguard_server --engine snapguard_m4:create
+```
+
+1. Chrome → `chrome://extensions` → 개발자 모드 → "압축해제된 확장 프로그램 로드" → `dist/`
+2. 팝업에서 **판정 → 로컬 서버**, 기준은 비워 둠 (모델 기준 0.275)
+3. YouTube 영상을 **처음부터** 재생. 상태 줄에 `로컬 서버 m4-ensemble-v1 …` 이 보이면 연결된 것
+   - 예: `-712lIK9DE8` 235초·439초, `ajlumNR36_c` 59초 에서 음소거 + 블러
+
+## M4 연결 결과 (2026-11-30)
+
+| 확인 | 결과 |
+|---|---|
+| 민재 학습 피처를 그대로 넣었을 때 기준 점수와 | 상관 0.9992, 0.275 넘는 11틱 전부 일치 |
+| 실제 YouTube 디코딩부터 (기준 영상 541초) | 상관 0.998, 평균 절대 차이 0.0012, 점프스케어 두 구간 일치 (1틱 추가) |
+| 파생 피처 24개 vs 학습 CSV 250편 | 오차 0 |
+| M4_Final 전처리 다시 맞춘 값 vs 민재 OOF 예측 | 최대 차이 5e-5 (5 fold) |
+| 확장 e2e, 서버 판정 (VP9 영상 앞 30초) | 점수 53개, 요청당 약 400ms, 선행 36초, 잘못 막음 0 |
+| 실제 Chrome 직접 테스트 | 판정·차단 정상 |
+
+- 점수는 8.5초(17틱) 늦게 나오지만 확장이 재생보다 10초 이상 앞서 처리해 차단 시점은 맞다.
+- 남은 과제는 **모델 일반화**: 민재 학습에 안 쓴 CC 영상 7편 중 기준 0.275 를 넘은 건 1편 (점프스케어 시점에 최고점이지만 0.1~0.26 인 영상이 있음).
+- 자세한 내용은 [server/README.md](server/README.md).
 
 ## 구조
 
@@ -13,13 +44,13 @@ YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프
 packages/media-pipeline/   선행 버퍼 추출 모듈 (MSE 훅·fMP4/WebM 파싱·WebCodecs 디코딩). 자체 README·테스트 있음
 src/                       확장 본체 (아래)
 static/                    manifest.json, popup.html, models/
-server/                    로컬 판정 서버 (파이썬). 팝업에서 "판정 → 로컬 서버"를 고르면 사용. server/README.md
+server/                    로컬 판정 서버 (파이썬). snapguard_m4/ = 민재 M4_Ensemble 엔진. 팝업에서 "판정 → 로컬 서버". server/README.md
 tools/                     export_model.py (모델 → model.json), reference_features.py (피처 파이썬 기준 구현)
 ```
 
 ```
 [YouTube 페이지 · MAIN world, document_start]  src/main/index.ts
-  media-pipeline            2초 구간을 1.9초마다 (0.1초 겹침), 최대 320x180, 22,050Hz
+  media-pipeline            2초 구간을 1.9초마다 (0.1초 겹침), 최대 320x180, 22,050Hz. AV1·VP9·H.264 / Opus·AAC
    → stream/assembler.ts    학습 데이터와 같은 0.5초 격자 틱으로 정렬 (ffmpeg fps=2 프레임 선택 규칙 재현)
    → features/              피처 묶음(FeatureGroup)별 계산. 지금은 ETL v1 18개
    → detector/              Detector 인터페이스. rule-v0(임시) 또는 model.json(트리 앙상블)
@@ -57,7 +88,12 @@ YouTube 영상을 **새로 열거나 새로고침**해야 동작한다 (초기 �
 PYTHON=/path/to/python npm run check   # numpy, pandas, scikit-learn 이 있는 파이썬
 node scripts/e2e-youtube.mjs           # 실제 YouTube에서 차단·해제 확인 (npx playwright install chromium 필요)
 UNMUTED=1 node scripts/e2e-youtube.mjs # 소리 켠 채 재생해 음소거 동작까지 확인
+ENGINE=server THRESHOLD=model UNMUTED=1 node scripts/e2e-youtube.mjs -712lIK9DE8 30   # 로컬 서버(M4) 판정, 모델 기준
+# 옵션: START=초 (그 위치부터) · HEADED=1 (창 띄움) · TRACE=1 (1초마다 상태·점수 수)
+cd packages/media-pipeline && NO_EXPORT=1 FORCE_CODEC=h264 node scripts/youtube-check.mjs   # 실제 Chrome 에서 코덱 경로 (h264|vp9|av1)
 ```
+
+자동화 브라우저에서는 YouTube 가 앞부분 약 60초까지만 재생한다 (확장 없이도 같음). 뒤쪽 점프스케어는 Chrome 에서 직접 확인한다.
 
 2026-11-25 실행 결과 (공개 비DRM 영상 `Y-rmzh0PI3c`, 40초 재생, 임시 판정기·기준 0.05로 일부러 자주 차단):
 선행 약 32초 확보, 틱 107개, 틱 처리 p50 2.1ms·최대 3.9ms, 차단 구간 안 235개 관찰 중 235개 차단(음소거+블러), 구간 밖 차단 0개, 재생 오류 없음.
@@ -97,7 +133,7 @@ node scripts/verify-alignment.mjs [videoId] [재생 초] [탐색 위치 초] [�
 
 ## 알려진 한계
 
-- media-pipeline이 AV1 + Opus만 지원 → YouTube가 VP9/AVC를 주면 보호 불가로 표시.
+- 영상 코덱: AV1·VP9·H.264(AVC)·HEVC, 소리: Opus·AAC 지원 (2026-11-30). DRM·Worker MSE 영상은 보호 불가로 표시.
 - 영상 시작·건너뛰기 직후 몇 초는 선행 데이터가 없어 보호 공백이 있다.
 - 확장을 껐다 켜면 새로고침이 필요하다.
 - 학습(ffmpeg 480p→160x90)과 확장(브라우저 축소)의 영상 축소 방식이 달라 영상 피처 값이 조금 다를 수 있다.

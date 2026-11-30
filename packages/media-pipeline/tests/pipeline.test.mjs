@@ -30,7 +30,7 @@ test('seek, video change, gaps, unsupported streams and capture loss reset epoch
  pipeline.ingest({type:'gap',sourceId:'source-x',bufferId:'v',mime:'video/mp4',code:'capture-byte-limit'});assert.equal(pipeline.getStatus().state,'gap');assert.ok(pipeline.getStatus().epoch>initial);
  p={...p,seeking:true};await pipeline.pump();assert.equal(pipeline.getStatus().code,'seek-reset');
  p={videoId:'two',time:0};await pipeline.pump();assert.ok(pipeline.getStatus().epoch>initial+1);
- pipeline.ingest({type:'track',sourceId:'new',bufferId:'x',mime:'video/mp4; codecs="avc1"'});assert.equal(pipeline.getStatus().state,'unsupported');
+ pipeline.ingest({type:'track',sourceId:'new',bufferId:'x',mime:'video/mp4; codecs="mp4v.20.9"'});assert.equal(pipeline.getStatus().state,'unsupported');
  } finally {pipeline.stop();}
 });
 test('DRM blocks capture rather than attempting key/session access',()=>{

@@ -1,5 +1,5 @@
 import type { Demuxer, DemuxResult, EncodedSample, TrackConfig } from '../types.js';
-import { PendingBytes, fail, i32, need, text, u32, u64 } from './binary.js';
+import { PendingBytes, fail, i32, need, text, u16, u32, u64 } from './binary.js';
 interface Box { type: string; start: number; data: number; end: number }
 function header(b: Uint8Array, p: number, max: number): Box | null {
   if (p+8>b.length) return null;
@@ -12,6 +12,59 @@ export function mp4Boxes(b: Uint8Array, start=0, end=b.length): Box[] {
   const out: Box[]=[];
   for(let p=start;p<end;) { const x=header(b,p,b.length); if(!x||x.end>end) fail('truncated-mp4-box'); out.push(x); p=x.end; }
   return out;
+}
+const hex2=(n:number)=>n.toString(16).padStart(2,'0');
+const dec2=(n:number)=>String(n).padStart(2,'0');
+const mimeCodec=(mime:string,re:RegExp)=>mime.match(new RegExp('codecs\\s*=\\s*["\']?[^"\']*?\\b('+re.source+')','i'))?.[1];
+/** MPEG-4 descriptor length: 1-4 bytes, 7 bits each. */
+function descriptor(b:Uint8Array,p:number,end:number):{tag:number;data:number;end:number} {
+  need(b,p,2);const tag=b[p++];let size=0;
+  for(let i=0;i<4;i++){need(b,p,1);const x=b[p++];size=(size<<7)|(x&0x7f);if(!(x&0x80))break;}
+  if(p+size>end)fail('invalid-mp4-descriptor');return {tag,data:p,end:p+size};
+}
+/** AudioSpecificConfig from esds (ES_Descriptor → DecoderConfigDescriptor → DecoderSpecificInfo). */
+function aacConfig(b:Uint8Array,esds:Box):Uint8Array {
+  const es=descriptor(b,esds.data+4,esds.end);if(es.tag!==3)fail('invalid-aac-esds');
+  let p=es.data+2;need(b,p,1);const flags=b[p++];
+  if(flags&0x80)p+=2;if(flags&0x40){need(b,p,1);p+=1+b[p];}if(flags&0x20)p+=2;
+  const dc=descriptor(b,p,es.end);if(dc.tag!==4||b[dc.data]!==0x40)fail('unsupported-mp4-audio-object');
+  const si=descriptor(b,dc.data+13,dc.end);if(si.tag!==5||si.end-si.data<2)fail('invalid-aac-config');
+  return b.slice(si.data,si.end);
+}
+/** One stsd entry → decoder config. Video: AV1, H.264, VP9, HEVC. Audio: AAC. Encrypted entries (encv/enca) are rejected. */
+function sampleEntry(b:Uint8Array,entry:Box,mime:string):TrackConfig {
+  const t=entry.type;
+  if(t==='mp4a'){
+    need(b,entry.data,28);const channels=u16(b,entry.data+16),sampleRate=u32(b,entry.data+24)>>>16;
+    const kids=mp4Boxes(b,entry.data+28,entry.end);if(kids.some(x=>x.type==='sinf'))fail('unsupported-encrypted-media');
+    const esds=kids.find(x=>x.type==='esds')??fail('missing-aac-config'),description=aacConfig(b,esds);
+    const codec=mimeCodec(mime,/mp4a\.40\.\d+/)??'mp4a.40.'+(description[0]>>3);
+    if(!channels||!sampleRate)fail('invalid-aac-config');
+    return {kind:'audio',container:'mp4',codec,channels,sampleRate,description};
+  }
+  if(!['av01','avc1','avc3','vp09','hvc1','hev1'].includes(t))fail('unsupported-mp4-codec');
+  need(b,entry.data,78);
+  const width=u16(b,entry.data+24),height=u16(b,entry.data+26);if(!width||!height)fail('invalid-video-config');
+  const kids=mp4Boxes(b,entry.data+78,entry.end);if(kids.some(x=>x.type==='sinf'))fail('unsupported-encrypted-media');
+  const box=(type:string)=>kids.find(x=>x.type===type)??fail('missing-'+type+'-config');
+  if(t==='av01'){
+    const av1=box('av1C');if(av1.end-av1.data<4||b[av1.data]!==0x81)fail('invalid-av1-record');
+    const codec=mimeCodec(mime,/av01\.[\w.]+/);if(!codec)fail('invalid-av1-config');
+    // AV1 samples use low-overhead OBU format; no av1C description is passed.
+    return {kind:'video',container:'mp4',codec,width,height};
+  }
+  if(t==='avc1'||t==='avc3'){
+    const c=box('avcC');need(b,c.data,4);const description=b.slice(c.data,c.end);
+    const codec=mimeCodec(mime,/avc[13]\.[0-9a-f]{6}/)??`${t}.${hex2(b[c.data+1])}${hex2(b[c.data+2])}${hex2(b[c.data+3])}`;
+    return {kind:'video',container:'mp4',codec,width,height,description};
+  }
+  if(t==='vp09'){
+    const c=box('vpcC');need(b,c.data,7);
+    const codec=mimeCodec(mime,/vp09\.[\d.]+/)??`vp09.${dec2(b[c.data+4])}.${dec2(b[c.data+5])}.${dec2(b[c.data+6]>>4)}`;
+    return {kind:'video',container:'mp4',codec,width,height};
+  }
+  const c=box('hvcC'),codec=mimeCodec(mime,/(?:hvc1|hev1)\.[\w.]+/);if(!codec)fail('invalid-hevc-config');
+  return {kind:'video',container:'mp4',codec,width,height,description:b.slice(c.data,c.end)};
 }
 export class MP4Demuxer implements Demuxer {
   private pending: PendingBytes;
@@ -50,18 +103,11 @@ export class MP4Demuxer implements Demuxer {
     const mdia=one(children(trak),'mdia'), mdhd=one(children(mdia),'mdhd');
     this.scale=u32(b,mdhd.data+(b[mdhd.data]===1?20:12)); if(!this.scale) fail('invalid-mp4-timescale');
     const minf=one(children(mdia),'minf'), stbl=one(children(minf),'stbl'), stsd=one(children(stbl),'stsd');
-    const entries=mp4Boxes(b,stsd.data+8,stsd.end); if(entries.length!==1||entries[0].type!=='av01') fail('unsupported-mp4-codec');
-    const entry=entries[0]; need(b,entry.data,78);
-    const width=(b[entry.data+24]<<8)|b[entry.data+25], height=(b[entry.data+26]<<8)|b[entry.data+27];
-    const entryChildren=mp4Boxes(b,entry.data+78,entry.end);
-    if(entryChildren.some(x=>x.type==='sinf'))fail('unsupported-encrypted-media');
-    const av1=entryChildren.find(x=>x.type==='av1C'); if(!av1) fail('missing-av1-config');
-    if(av1.end-av1.data<4||b[av1.data]!==0x81)fail('invalid-av1-record');
-    const codec=this.mime.match(/codecs\s*=\s*["']?(av01\.[\w.]+)/i)?.[1]; if(!codec||!width||!height) fail('invalid-av1-config');
+    const entries=mp4Boxes(b,stsd.data+8,stsd.end); if(entries.length!==1) fail('unsupported-mp4-codec');
+    const config=sampleEntry(b,entries[0],this.mime);
     const mvex=one(children(root),'mvex'), trex=children(mvex).find(x=>x.type==='trex'&&u32(b,x.data+4)===this.track)??fail('missing-mp4-trex');
     this.defaults={duration:u32(b,trex.data+12),size:u32(b,trex.data+16),flags:u32(b,trex.data+20)};
-    // AV1 samples use low-overhead OBU format; like the supplied PoC, no av1C description is passed.
-    return this.config={kind:'video',container:'mp4',codec,width,height};
+    return this.config=config;
   }
   private media(b: Uint8Array, moofOffset:number, mdat:Uint8Array, mdatOffset:number, payload:number):EncodedSample[] {
     const samples:EncodedSample[]=[];
@@ -88,7 +134,7 @@ export class MP4Demuxer implements Demuxer {
         if(f&2048){cto=version===1?i32(b,p):u32(b,p);p+=4;}
         if(p>trun.end||dd<=0||sz<=0) fail('invalid-mp4-sample');
         const local=cursor-mdatOffset; if(local<payload||local+sz>mdat.length) fail('mp4-sample-outside-mdat');
-        samples.push({start:(dts+cto)/this.scale,end:(dts+cto+dd)/this.scale,dts:dts/this.scale,key:!(sf&0x10000),data:mdat.slice(local,local+sz)});
+        samples.push({start:(dts+cto)/this.scale,end:(dts+cto+dd)/this.scale,dts:dts/this.scale,key:this.config?.kind==='audio'||!(sf&0x10000),data:mdat.slice(local,local+sz)});
         cursor+=sz;dts+=dd;
       }
     }

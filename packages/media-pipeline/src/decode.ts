@@ -34,11 +34,11 @@ export function alignPCM(chunks:PCMData[],start:number,end:number,targetRate?:nu
 }
 export async function decodeWindow(plan:WindowPlan,video:TrackConfig,audio:TrackConfig,options:DecodeOptions,signal?:AbortSignal):Promise<DecodedWindow> {
   if(!globalThis.VideoDecoder||!globalThis.AudioDecoder)fail('webcodecs-unavailable');
-  const vc:VideoDecoderConfig={codec:video.codec,codedWidth:video.width,codedHeight:video.height};
+  const vc:VideoDecoderConfig={codec:video.codec,codedWidth:video.width,codedHeight:video.height,...(video.description?{description:video.description}:{})};
   const ac:AudioDecoderConfig={codec:audio.codec,sampleRate:audio.sampleRate!,numberOfChannels:audio.channels!,description:audio.description};
   // A new Opus decoder applies pre-skip. Random-access windows already supply pre-roll;
   // clear header pre-skip on the private description copy so it is not applied a second time.
-  if(audio.description){const description=audio.description.slice();if(description.length>=12){description[10]=0;description[11]=0;}ac.description=description;}
+  if(audio.codec==='opus'&&audio.description){const description=audio.description.slice();if(description.length>=12){description[10]=0;description[11]=0;}ac.description=description;}
   const [vs,as]=await Promise.all([VideoDecoder.isConfigSupported(vc),AudioDecoder.isConfigSupported(ac)]);
   if(!vs.supported||!as.supported)fail('decoder-config-unsupported');if(signal?.aborted)fail('decode-cancelled');
   let failed:string|undefined,bytes=0,nextFrame=plan.start,lastVideoEnd=plan.start,videoBegins=false;

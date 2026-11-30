@@ -24,3 +24,32 @@ export function webmFixture(laced=false,padding=false){
  const cluster=element(0x1f43b675,concat(element(0xe7,Uint8Array.of(3,232)),block(0),last));
  return concat(element(0x1a45dfa3,new Uint8Array()),id(0x18538067),Uint8Array.of(0xff),tracks,cluster);
 }
+/** One-track fMP4 init for an arbitrary sample entry (codec tests). */
+export function mp4InitFor(entryType,entryBody,children){
+ const tkhd=Buffer.alloc(20);tkhd.writeUInt32BE(7,12);
+ const mdhd=Buffer.alloc(24);mdhd.writeUInt32BE(1000,12);
+ const trex=concat(u32(0),u32(7),u32(1),u32(500),u32(3),u32(0));
+ const stsd=box('stsd',u32(0),u32(1),box(entryType,entryBody,...children));
+ return box('moov',box('trak',box('tkhd',tkhd),box('mdia',box('mdhd',mdhd),box('minf',box('stbl',stsd)))),box('mvex',box('trex',trex)));
+}
+export const mp4Box=box;
+export function videoEntry(w=64,h=36){const e=Buffer.alloc(78);e.writeUInt16BE(w,24);e.writeUInt16BE(h,26);return e;}
+export function audioEntry(channels=2,rate=44100){const e=Buffer.alloc(28);e.writeUInt16BE(channels,16);e.writeUInt32BE(rate*65536,24);return e;}
+/** esds with AAC-LC 44.1k stereo AudioSpecificConfig (0x12 0x10). */
+export function esds(){
+ const asc=Uint8Array.of(0x12,0x10);
+ const dsi=concat(Uint8Array.of(5,asc.length),asc);
+ const dcd=concat(Uint8Array.of(4,13+dsi.length,0x40,0x15,0,0,0,0,0,0,0,0,0,0,0),dsi);
+ const es=concat(Uint8Array.of(3,3+dcd.length,0,1,0),dcd);
+ return box('esds',u32(0),es);
+}
+/** WebM with one VP9 video track (no DefaultDuration) and three SimpleBlocks at 0, 33, 66 ms. */
+export function webmVp9Fixture(){
+ const video=element(0xe0,concat(element(0xb0,Uint8Array.of(64)),element(0xba,Uint8Array.of(36))));
+ const tracks=element(0x1654ae6b,element(0xae,concat(element(0xd7,Uint8Array.of(1)),element(0x83,Uint8Array.of(1)),element(0x86,Buffer.from('V_VP9')),video)));
+ // VP9 profile-0 keyframe header: marker 10, profile 00, show_existing 0, key 0, show 1, err 0, sync 0x498342
+ const key=Uint8Array.of(0x82,0x49,0x83,0x42,0x00,1,2,3);
+ const block=(t,k,data)=>element(0xa3,concat(Uint8Array.of(0x81,0,t,k?0x80:0),data));
+ const cluster=element(0x1f43b675,concat(element(0xe7,Uint8Array.of(0)),block(0,true,key),block(33,false,Uint8Array.of(0x86,9)),block(66,false,Uint8Array.of(0x86,8))));
+ return concat(element(0x1a45dfa3,new Uint8Array()),id(0x18538067),Uint8Array.of(0xff),tracks,cluster);
+}

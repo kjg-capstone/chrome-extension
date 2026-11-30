@@ -28,3 +28,11 @@ test('PCM is trimmed on sample boundaries without filling gaps',()=>{
  assert.throws(()=>alignPCM(chunks,0,1,undefined,4),/byte-limit/);
  assert.equal(alignPCM(chunks,0,1,5).planes[0].length,5);
 });
+test('H.264 B-frames: a reference decoded later but shown after the window is still included',()=>{
+ // decode order I(pts 10) P(pts 13) B(pts 11) B(pts 12), each 1s; window [10,12) needs P to decode the Bs
+ const f=(pts,dts,key)=>({start:pts,end:pts+1,dts,key,data:Uint8Array.of(1)});
+ const v=new SampleStore({kind:'video',codec:'avc1',container:'mp4'}),a=new SampleStore({kind:'audio',codec:'mp4a.40.2',container:'mp4'});
+ v.add([f(10,9.0,true),f(13,9.1,false),f(11,9.2,false),f(12,9.3,false)]);a.add([sample(9),sample(10),sample(11),sample(12),sample(13)]);
+ const r=selectWindow(v,a,{currentTime:7,nextStart:10,windowSeconds:2,minLeadSeconds:2,maxDecodeSeconds:10});
+ assert.equal(r.state,'ready');assert.deepEqual(r.plan.video.map(s=>s.start),[10,13,11]);
+});
