@@ -26,7 +26,7 @@ python -m snapguard_server --engine m4_engine:create   # 실제 모델: 모듈:�
 
 ## 민재 M4_Ensemble 엔진 (`snapguard_m4/`)
 
-팀원은 드라이브의 `snapguard-m4-bundle.zip` 을 `server/` 에 풀면 아래 1)·2) 를 건너뛸 수 있다 (루트 README '팀원 로컬 실행').
+팀원은 드라이브의 `크롬확장프로그램M4.zip` 을 `server/` 에 풀면 아래 1)·2) 를 건너뛸 수 있다 (루트 README '팀원 로컬 실행').
 
 ```sh
 cd server

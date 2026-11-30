@@ -10,7 +10,7 @@ YouTube가 재생보다 앞서 받아 둔 **선행 버퍼**를 분석해, 점프
 
 ## 팀원 로컬 실행 (M4 모델로 판정)
 
-코드는 이 저장소, 모델 파일은 **드라이브의 `snapguard-m4-bundle.zip`** (약 34MB, 팀 공유 폴더 [링크는 팀 채팅 참고]).
+코드는 이 저장소, 모델 파일은 **드라이브의 `크롬확장프로그램M4.zip`** (약 34MB, 팀 공유 폴더 [링크는 팀 채팅 참고]).
 번들에는 민재 모델 가중치·학습 코드 함수·전처리 값(`derived/`)이 들어 있다. 영상·소리 파일은 없다.
 **팀 밖으로 공유하지 않는다** (공개 링크 금지). 저장소에도 올리지 않는다 (`.gitignore` 의 `server/bundle/`).
 
@@ -28,13 +28,13 @@ Chrome → `chrome://extensions` → 개발자 모드 켜기 → "압축해제�
 
 ### 2. 서버 설치·실행
 
-드라이브에서 받은 `snapguard-m4-bundle.zip` 을 `server/` 안에 푼다 → `server/bundle/checkpoints/` … 가 생기면 맞다.
+드라이브에서 받은 `크롬확장프로그램M4.zip` 을 `server/` 안에 푼다 → `server/bundle/checkpoints/` … 가 생기면 맞다.
 
 macOS (Apple Silicon에서 확인):
 
 ```sh
 cd server
-unzip ~/Downloads/snapguard-m4-bundle.zip           # server/bundle/ 생성
+unzip ~/Downloads/크롬확장프로그램M4.zip           # server/bundle/ 생성
 sh setup_m4.sh                                     # .venv + 패키지 + lightgbm/torch 충돌 해결. 마지막에 "M4 환경 OK"
 .venv/bin/python -m snapguard_server --engine snapguard_m4:create
 ```
@@ -43,7 +43,7 @@ Windows (PowerShell, **아직 직접 확인 못 함**. `setup_m4.sh` 의 충돌 
 
 ```powershell
 cd server
-Expand-Archive $HOME\Downloads\snapguard-m4-bundle.zip -DestinationPath .
+Expand-Archive $HOME\Downloads\크롬확장프로그램M4.zip -DestinationPath .
 py -3.13 -m venv .venv
 .venv\Scripts\pip install -r requirements.txt -r requirements-m4.txt
 .venv\Scripts\python -m snapguard_server --engine snapguard_m4:create
@@ -73,7 +73,7 @@ cd server
 .venv/bin/python -m snapguard_m4.refit <압축 푼 곳>/Data_analyze_jump_scare/new_version   # → bundle/derived/
 ```
 
-드라이브용 압축은 `server/` 에서 `zip -qr -X snapguard-m4-bundle.zip bundle -x '*/__pycache__/*' '*.pyc' '*/.DS_Store'`.
+드라이브용 압축은 `server/` 에서 `zip -qr -X 크롬확장프로그램M4.zip bundle -x '*/__pycache__/*' '*.pyc' '*/.DS_Store'`.
 
 ## M4 연결 결과 (2026-11-30)
 
