@@ -1,24 +1,26 @@
-# SnapGuard - 선행 버퍼 기반 점프스케어 사전 차단 시스템 (크롬 확장 프로그램)
+# SnapGuard - 선행 버퍼 기반 점프스케어 사전 차단 시스템
 ----------
 ## 프로젝트 배경 및 소개
 
 공포 단편에서 점프스케어 직전의 정적은 긴장감을 만들고, 그 뒤 갑자기 튀어나오는 얼굴과 큰 효과음은 시청자에게 강한 충격을 줍니다. <br/>
-공포물의 이야기와 분위기를 즐기고 싶어도 갑작스러운 자극 때문에 시청을 망설이는 사람이 있습니다. 영상 전체의 음량을 낮추거나 화면을 가리면 다른 장면까지 놓칠 수 있고, 사람이 직접 작성한 점프스케어 목록은 새로 올라오는 영상에 바로 대응하기 어렵습니다.
+이야기와 분위기를 즐기고 싶어도 갑작스러운 놀람 자극 때문에 시청을 포기하는 시청자가 많지만, 기존 동영상 플랫폼에는 점프스케어만 골라 막아 주는 기능이 없습니다. <br/>
+사람이 수동으로 시점을 정리해 둔 외부 목록은 매일 새로 올라오는 유튜브 단편 영상에 대응할 수 없고, 볼륨을 미리 줄이거나 화면을 가리는 방법은 공포물 특유의 몰입감을 해칩니다. <br/><br/>
 
 SnapGuard는 이 문제를 **스트리밍 플레이어의 선행 버퍼**로 해결합니다. <br/>
-YouTube 플레이어가 미리 받아 둔 영상과 소리를 분석해 점프스케어가 재생되기 전에 음소거와 화면 흐림 효과를 예약합니다. 차단 구간에도 영상은 계속 재생되며, 구간이 끝나면 원래 설정으로 돌아갑니다. <br/>
-분석에 사용하는 영상과 소리는 사용자 컴퓨터의 메모리에서 처리하고 별도 파일로 저장하지 않습니다.
+YouTube 플레이어가 재생 위치보다 미리 수신해 두는 선행 버퍼를 가로채어 분석하므로, 모델은 이미 버퍼에 도착한 구간의 소리와 화면을 확실히 보고 판정하면서도 시청자 재생 시점보다 먼저 음소거와 블러를 예약할 수 있습니다. <br/>
+또한 저작권과 개인정보를 보호하기 위해 원본 영상과 소리를 파일로 저장하지 않는 Zero-Storage 원칙 위에서 메모리 내 처리만 수행합니다.
+
+<br/>
 
 -----------
 ## 과제 내용
 
-본 프로젝트는 **데이터 구축·라벨링 파이프라인**, **점프스케어 탐지 모델**, **크롬 확장 기반 실시간 재생 제어**로 나누어 진행했습니다. 서양 크리처 공포 단편 250편, 총 39.46시간 분량의 영상에서 0.5초 단위로 284,081개의 분석 구간을 구성했습니다.
+본 프로젝트는 **데이터 구축·라벨링 파이프라인**, **다층 피처 및 비대칭 앙상블 탐지 모델**, **크롬 확장 기반 실시간 재생 제어**로 나누어 과제를 수행했습니다. <br/>
+문화권과 장르에 따른 점프스케어 연출 차이를 통제하기 위해 서양 크리처 공포 단편 250편, 총 39.46시간 분량의 284,081개 구간을 0.5초 단위로 구축했으며, 49편 다중 평가자·AI 일치도 검증과 상위 충돌 100건 재검수를 거쳐 최종 206건의 정답을 확정했습니다. <br/><br/>
 
-팀의 후속 모델 연구에서는 짧은 음향 변화와 긴 시간 흐름을 각각 학습하는 LightGBM과 양방향 GRU를 결합한 비대칭 앙상블을 설계했습니다.
-
-**이 저장소와 아래 데모에서는 M4 앙상블을 로컬 서버에 연결해 재생을 제어합니다.** 크롬 확장은 MSE를 통해 플레이어에 전달되는 미디어 조각을 복사하고 WebCodecs로 디코딩합니다. 0.5초 분량의 오디오와 프레임 한 장을 묶어 로컬 서버에 전달하면, 서버가 각 시점의 탐지 점수를 반환합니다.
-
-점프스케어를 감지한 시점의 **1초 전부터 1.5초 후까지** 차단을 예약하고, 겹치는 구간은 하나로 합칩니다. 사용자는 음소거와 화면 가리기를 각각 또는 함께 선택할 수 있습니다.
+피처 설계에서는 0.5초 기본 음향·영상 18개 신호와 직전 3초 배경 대비, 섬광·암전 상쇄를 막는 절댓값 피처를 구성하고, 짧은 타격음과 비명을 구별하는 50밀리초 오디오 피처 6종 및 급침입을 포착하는 갑작스러움 피처 6종, `YAMNet`·`Silero VAD` 의미 피처, 놀람 오차를 결합했습니다. <br/>
+모델은 짧은 오디오 급변을 전담하는 `103차원 LightGBM` 트리 분기와 20초 과거~4초 선행 버퍼의 긴 흐름을 전담하는 `86차원 양방향 GRU` 신경망을 비대칭으로 구성한 뒤, `14차원 단일 로지스틱 회귀` 스태커와 직전 시점 정점 후처리로 최종 경보를 확정합니다. <br/>
+크롬 확장은 `MSE` 훅과 `WebCodecs`로 선행 버퍼를 메모리 디코딩해 로컬 판정 서버(`127.0.0.1`)에 전달하고, 점프스케어 직전 `[t-1.0s, t+1.5s]` 구간에 음소거와 블러를 자동 적용합니다.
 
 -----------
 ## 개발 언어
@@ -27,45 +29,32 @@ YouTube 플레이어가 미리 받아 둔 영상과 소리를 분석해 점프�
 <br/>
 
 ## 개발 도구 / 프레임워크
-
-<img src="https://img.shields.io/badge/PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white"/> <img src="https://img.shields.io/badge/LightGBM-02569B?style=flat-square&logoColor=white"/> <img src="https://img.shields.io/badge/scikit--learn-F7931E?style=flat-square&logo=scikitlearn&logoColor=white"/> <img src="https://img.shields.io/badge/Chrome%20Extension-4285F4?style=flat-square&logo=googlechrome&logoColor=white"/> <img src="https://img.shields.io/badge/Visual%20Studio%20Code-007ACC?style=flat-square&logo=Visual%20Studio%20Code&logoColor=white"/>
+<img src="https://img.shields.io/badge/PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white"/> <img src="https://img.shields.io/badge/LightGBM-02569B?style=flat-square&logo=leaflet&logoColor=white"/> <img src="https://img.shields.io/badge/scikit--learn-F7931E?style=flat-square&logo=scikitlearn&logoColor=white"/> <img src="https://img.shields.io/badge/Chrome%20Extension-4285F4?style=flat-square&logo=googlechrome&logoColor=white"/> <img src="https://img.shields.io/badge/Visual%20Studio%20Code-007ACC?style=flat-square&logo=Visual%20Studio%20Code&logoColor=white"/>
 
 ## 외부 라이브러리 및 백본
-
 - [LightGBM](https://github.com/microsoft/LightGBM) - 순간 음향·물리 급변 탐지 트리 모델
 - [PyTorch](https://pytorch.org/) - 양방향 GRU 시공간 신경망 및 자기지도 놀람 오차 학습
 - [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet) - 비명·숨소리·심장박동 등 12종 음향 이벤트 추출
 - [Silero VAD](https://github.com/snakers4/silero-vad) - 대사 구간 및 침묵 지속 시간 추적
-- [MobileNetV3](https://pytorch.org/vision/main/models/mobilenetv3.html) - 프레임의 시각적 특징 추출
-- [W3C Media Source Extensions](https://www.w3.org/TR/media-source-2/) & [WebCodecs](https://www.w3.org/TR/webcodecs/) - 브라우저 선행 버퍼 캡처 및 메모리 내 디코딩
+- [MobileNetV3](https://pytorch.org/vision/main/models/mobilenetv3.html) - 프레임 시각 임베딩 및 급침입 변화량 계산
+- [W3C Media Source Extensions](https://www.w3.org/TR/media-source-2/) & [WebCodecs](https://www.w3.org/TR/webcodecs/) - 브라우저 선행 버퍼 캡처 및 무저장 메모리 디코딩
 
 ------
 ## 아키텍처
 
-```mermaid
-flowchart LR
-    A["YouTube 선행 버퍼"] --> B["크롬 확장<br/>오디오·프레임 추출"]
-    B --> C["내장 규칙 기반 판정기"]
-    B --> D["로컬 서버<br/>M4 앙상블"]
-    C --> E["차단 구간 예약"]
-    D --> E
-    E --> F["음소거·화면 흐림<br/>구간 종료 후 복원"]
-```
+이 저장소의 크롬 확장 시연에는 **M4 앙상블**을 사용했습니다. 두 번째 그림과 성능 평가 결과는 [팀의 후속 연구 모델 v2.3-Asym](https://github.com/kwak-kwak-2/Data_Capstone_SanpGuard)에 해당합니다.
 
-<details>
-<summary>M4 모델의 점수 계산 과정</summary>
+### 크롬 확장 프로그램과 로컬 서버 연동 (M4)
 
-```mermaid
-flowchart LR
-    A["음향·영상 피처"] --> B["LightGBM"]
-    A --> C["양방향 GRU"]
-    B --> D["7개 출력 점수로<br/>메타 피처 97개 구성"]
-    C --> D
-    D --> E["로지스틱 회귀와<br/>LightGBM 결합"]
-    E --> F["점수 평활화"]
-```
+![크롬 확장과 M4 로컬 서버의 선행 버퍼 분석 및 재생 제어 흐름](docs/images/architecture.png)
 
-</details>
+<br/>
+
+### 팀의 후속 연구 모델 (v2.3-Asym)
+
+![비대칭 앙상블 모델의 피처 분담, 점수 결합 및 후처리](docs/images/model_pipeline.png)
+
+<br/>
 
 ------
 ## 데모 영상
@@ -124,25 +113,22 @@ py -3.13 -m venv .venv
 ------
 ## 결과 및 향후 개발 계획
 
-### 결과
+### 결과 · v2.3-Asym
 
-시연에 사용한 **M4 앙상블**을 영상 단위 5겹 교차검증으로 평가했습니다. 250편에서 AI가 표시한 점프스케어 229건 중 113건을 탐지했습니다. 시작 시각 1.5초 전부터 2초 후까지의 탐지 결과를 정답과 일대일로 대응시켰습니다.
+250편을 영상 단위로 나눈 5겹 교차검증에서 정제된 정답 206건을 기준으로 평가했습니다. 모든 영상에 같은 판정 설정을 적용한 결과, **Event F1 `0.5026`**(정밀도 `0.5455`, 재현율 `0.4660`)과 **10분당 오탐 `0.3379`회**를 달성했습니다. <br/>
+단일 스레드 CPU 환경에서 0.5초 1틱 전체 처리 시간은 **`19.465ms`**(순수 모델 추론 `3.703ms`)로 실시간 예산 `500ms`의 3.89%만 사용합니다. <br/>
 
-| Event F1 | 정밀도 | 재현율 | 10분당 오탐 |
-| ---: | ---: | ---: | ---: |
-| **0.498** | 0.502 | 0.493 | 0.47회 |
+아래 그래프는 [검증 묶음별로 판정 설정을 선택한 평가](https://github.com/kwak-kwak-2/Data_Capstone_SanpGuard/blob/main/modeling_info/modeling_share/docs/v23_audio_unification_report.md) 결과입니다. 이 조건의 전체 Event F1은 **0.4859**이며, 묶음별 Event F1은 0.4138~0.5747입니다.
 
-학습에 쓰지 않은 외부 영상 7편 중 1편에서만 점프스케어 구간의 점수가 기본 차단 기준을 넘었습니다. 새로운 영상에서의 탐지 성능은 추가 검증이 필요합니다.
+![검증 묶음별 Event F1, 정밀도 및 재현율](docs/images/fold_f1.png)
 
 ### 라벨링 신뢰도 및 장르 일반화 확장
-
-- 평가자 간 판정 기준을 구체화하고 AI만 표시한 구간을 재검수할 계획입니다.
-- 다양한 장르와 문화권의 공포 영상을 추가해 새로운 영상에서도 탐지 성능이 유지되는지 확인할 계획입니다.
+- 더욱 높은 카파 지수의 라벨링 신뢰도를 확보하기 위해 다수 평가자 기준 정교화 및 AI 단독 표시 구간 재검수를 진행할 예정입니다.
+- 현재 서양 크리처 호러에 한정된 데이터를 다양한 장르와 문화권으로 넓혀 공통 점프스케어 문법을 피처와 앙상블에 반영할 계획입니다.
 
 ### 제어 시점 정밀화 및 브라우저 단독 경량 실행
-
-- 실제 점프스케어 시작 시각과 브라우저에서 차단을 시작한 시각의 차이를 측정하고, 차단 강도에 따른 시청자 만족도를 평가할 계획입니다.
-- M4 모델을 경량화해 로컬 서버 없이 크롬 확장 프로그램에서 직접 실행하는 방식을 검토하고 있습니다.
+- 실제 점프스케어 시작 시각과 브라우저 음소거·블러 시작 시각의 오차를 정밀 측정해 선행 여유를 보정하고, 점수 강도별 단계적 완화 제어 및 사용자 평가를 진행할 예정입니다.
+- 로컬 서버 없이 크롬 확장 단독으로 동작하도록 모델을 경량화할 계획입니다.
 
 ------
 ## 저장소 구조
@@ -157,7 +143,7 @@ chrome-extension/
 │   └── popup/                 # 사용자 설정과 상태 표시
 ├── static/                    # Chrome Manifest V3 및 팝업 화면
 ├── server/                    # 로컬 판정 서버 및 M4 연동 코드
-├── docs/                      # 모델 입력과 출력 규격
+├── docs/                      # 모델 입출력 규격과 팀 아키텍처·성능 그림
 ├── scripts/                   # 빌드 및 검증 스크립트
 └── tests/                     # 피처 계산, 틱 조립, 모델 및 차단 로직 테스트
 ```
